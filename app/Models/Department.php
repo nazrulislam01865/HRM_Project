@@ -5,13 +5,14 @@ namespace App\Models;
 use App\Models\Concerns\BelongsToCompany;
 use App\Models\Concerns\GeneratesCode;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Department extends Model
 {
     use BelongsToCompany, GeneratesCode;
 
-    protected $fillable = ['company_id', 'code', 'name', 'is_active'];
+    protected $fillable = ['company_id', 'parent_id', 'code', 'name', 'description', 'is_active'];
 
     protected string $codePrefix = 'DEP';
 
@@ -23,5 +24,35 @@ class Department extends Model
     public function positions(): HasMany
     {
         return $this->hasMany(Position::class);
+    }
+
+    public function employees(): HasMany
+    {
+        return $this->hasMany(Employee::class);
+    }
+
+    public function parent(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_id');
+    }
+
+    public function children(): HasMany
+    {
+        return $this->hasMany(self::class, 'parent_id');
+    }
+
+    /** Ids of every department below this one, used to stop a department becoming its own ancestor. */
+    public function descendantIds(): array
+    {
+        $ids = [];
+        $queue = [$this->id];
+        while ($queue) {
+            $children = static::withoutGlobalScopes()->whereIn('parent_id', $queue)->pluck('id')->all();
+            $children = array_values(array_diff($children, $ids));
+            $ids = array_merge($ids, $children);
+            $queue = $children;
+        }
+
+        return $ids;
     }
 }

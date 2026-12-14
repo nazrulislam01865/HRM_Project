@@ -1,0 +1,34 @@
+<?php
+
+namespace App\Models;
+
+use App\Models\Concerns\BelongsToCompany;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class EmployeeAssignment extends Model
+{
+    use BelongsToCompany;
+
+    public const ACTIONS = ['onboarding' => 'Onboarding', 'promotion' => 'Promotion', 'transfer' => 'Transfer'];
+
+    protected $fillable = [
+        'company_id', 'employee_id', 'action_type', 'effective_date', 'department_id', 'position_id',
+        'grade_id', 'manager_id', 'before', 'after', 'remarks', 'created_by',
+    ];
+
+    protected function casts(): array
+    {
+        return ['effective_date' => 'date', 'before' => 'array', 'after' => 'array'];
+    }
+
+    public function employee(): BelongsTo
+    {
+        return $this->belongsTo(Employee::class);
+    }
+
+    public function author(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by')->withoutGlobalScopes();
+    }
+}

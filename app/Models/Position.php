@@ -20,6 +20,11 @@ class Position extends Model
         return ['is_active' => 'boolean'];
     }
 
+    public function employees(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(Employee::class);
+    }
+
     public function department(): BelongsTo
     {
         return $this->belongsTo(Department::class);

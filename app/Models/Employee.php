@@ -20,7 +20,7 @@ class Employee extends Model
     public const ARRANGEMENTS = ['Office', 'Hybrid', 'Remote'];
 
     protected $fillable = [
-        'company_id', 'employee_code', 'display_name', 'work_email', 'department_id', 'position_id',
+        'company_id', 'employee_code', 'display_name', 'work_email', 'department_id', 'position_id', 'grade_id',
         'join_date', 'work_country', 'office_city', 'employment_type', 'reporting_manager_id',
         'office_site', 'work_arrangement', 'work_phone', 'profile_deadline_days', 'status', 'user_id', 'photo_path', 'first_name', 'last_name',
     ];
@@ -55,6 +55,11 @@ class Employee extends Model
     public function position(): BelongsTo
     {
         return $this->belongsTo(Position::class);
+    }
+
+    public function grade(): BelongsTo
+    {
+        return $this->belongsTo(Grade::class);
     }
 
     public function manager(): BelongsTo

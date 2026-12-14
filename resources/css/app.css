@@ -43,6 +43,13 @@
     .tab-active { @apply border-b-2 border-brand font-semibold text-brand hover:text-brand; }
     .doc-head { @apply mb-3 border-b-2 border-brand pb-2 text-base font-bold; }
 
+    /* On/off switch: <input type="checkbox" class="peer sr-only"><span class="toggle"></span> */
+    .toggle { @apply relative inline-block h-6 w-11 shrink-0 rounded-full bg-slate-300 transition; }
+    .toggle::after { content: ''; @apply absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition; }
+    input:checked + .toggle { background: var(--brand); }
+    input:checked + .toggle::after { @apply translate-x-5; }
+    input:focus-visible + .toggle { @apply ring-2 ring-[var(--brand)] ring-offset-2; }
+
     /* Progress bar: <progress class="progress" value="40" max="100"> */
     .progress { @apply block h-2 w-full overflow-hidden rounded bg-slate-100; appearance: none; }
     .progress::-webkit-progress-bar { background-color: rgb(241 245 249); }

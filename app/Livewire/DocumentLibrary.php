@@ -38,6 +38,17 @@ class DocumentLibrary extends Component
 
     public bool $showArchived = false;
 
+    /** Active document types from master data, plus the type a template being edited already has. */
+    private function categoryChoices(): array
+    {
+        $names = \App\Models\DocumentCategory::activeNames();
+        if ($this->editingId && $this->category && ! in_array($this->category, $names, true)) {
+            $names[] = $this->category;
+        }
+
+        return $names;
+    }
+
     public function edit(int $id): void
     {
         $doc = HrDocument::findOrFail($id);
@@ -65,7 +76,7 @@ class DocumentLibrary extends Component
 
         $this->validate([
             'title' => ['required', 'string', 'max:150'],
-            'category' => ['required', Rule::in(HrDocument::CATEGORIES)],
+            'category' => ['required', Rule::in($this->categoryChoices())],
             'version' => ['required', 'string', 'max:20'],
             'source' => ['required', Rule::in(['text', 'file'])],
             'content' => [$this->source === 'text' ? 'required' : 'nullable', 'string', 'max:20000'],
@@ -264,7 +275,7 @@ class DocumentLibrary extends Component
             'previewHtml' => $this->step === 'preview' && $this->assigningId && ($d = HrDocument::find($this->assigningId))?->source === 'text'
                 ? app(DocumentService::class)->previewHtml($this->draft, $this->values) : null,
             'previewEmployees' => $this->step === 'preview' ? Employee::whereIn('id', $this->employeeIds)->orderBy('display_name')->get(['id', 'display_name', 'employee_code']) : collect(),
-            'categories' => HrDocument::CATEGORIES,
+            'categories' => $this->categoryChoices(),
             'tracking' => \App\Models\EmployeeDocument::with('employee')->latest('assigned_at')->limit(30)->get(),
         ]);
     }

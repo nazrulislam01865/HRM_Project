@@ -37,12 +37,17 @@
             ['label' => 'Employee Onboarding & Profile', 'icon' => 'users', 'items' => [
                 ['Employee directory', 'employees', 'employees.view'],
                 ['Add employee', 'employees.create', 'employees.manage'],
-                ['Onboarding checklist', 'onboarding', 'employees.manage'],
-                ['HR Document Library', 'documents', 'documents.manage'],
                 ['Profile correction requests', 'profile-changes', 'profile-changes.review'],
             ]],
             ['label' => 'Master Data Setup', 'icon' => 'data', 'items' => [
                 ['Departments & positions', 'master-data', 'master-data.manage'],
+                ['Grades master', 'grades', 'master-data.manage'],
+            ]],
+            ['label' => 'Master Setup: Employee Onboarding', 'icon' => 'users', 'items' => [
+                ['Role, grade & reporting', 'role-assignments', 'employees.manage'],
+                ['Document types', 'document-types', 'master-data.manage'],
+                ['HR Document Library', 'documents', 'documents.manage'],
+                ['Onboarding checklist', 'onboarding', 'employees.manage'],
             ]],
             ['label' => 'Reporting & Admin', 'icon' => 'shield', 'items' => [
                 ['Reports', 'reports', 'reports.view'],

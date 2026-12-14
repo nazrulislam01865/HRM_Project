@@ -88,6 +88,9 @@ Route::middleware('auth')->group(function () {
     Route::livewire('/employees/create', EmployeeForm::class)->name('employees.create')->middleware('can:employees.manage');
     Route::livewire('/employees/{employee}', ProfileView::class)->name('employees.show')->whereNumber('employee');
     Route::livewire('/master-data', MasterData::class)->name('master-data')->middleware('can:master-data.manage');
+    Route::livewire('/grades', \App\Livewire\Grades::class)->name('grades')->middleware('can:master-data.manage');
+    Route::livewire('/document-types', \App\Livewire\DocumentTypes::class)->name('document-types')->middleware('can:master-data.manage');
+    Route::livewire('/role-assignments', \App\Livewire\RoleAssignment::class)->name('role-assignments')->middleware('can:employees.manage');
     Route::livewire('/company', CompanySetup::class)->name('company')->middleware('can:company.manage');
     Route::livewire('/roles', RoleManager::class)->name('roles')->middleware('can:roles.manage');
     Route::livewire('/users', \App\Livewire\UserManager::class)->name('users')->middleware('can:users.manage');

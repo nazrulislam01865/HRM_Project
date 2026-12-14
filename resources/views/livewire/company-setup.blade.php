@@ -1,6 +1,6 @@
 <div>
     <x-page-header title="Company settings" subtitle="Company name, logo and theme. The theme applies to your company's users only." :crumbs="['Reporting & Admin', 'Company settings']" />
-    <div class="card max-w-xl">
+    <div class="card w-full">
         <form wire:submit="save" class="space-y-4">
             <div>
                 <label class="label">Company name</label>

@@ -3,7 +3,7 @@
         <a href="{{ route('employees') }}" wire:navigate class="text-sm text-[var(--brand)]">Employee Directory</a>
     </x-page-header>
 
-    <form wire:submit="save" class="card max-w-4xl">
+    <form wire:submit="save" class="card w-full">
         <h2 class="font-semibold">Required work details</h2>
         <p class="mb-4 text-sm text-slate-600">The profile deadline starts on the invitation date.</p>
 

@@ -3,14 +3,17 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToCompany;
+use App\Models\Concerns\GeneratesCode;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Position extends Model
 {
-    use BelongsToCompany;
+    use BelongsToCompany, GeneratesCode;
 
-    protected $fillable = ['company_id', 'department_id', 'name', 'is_active'];
+    protected $fillable = ['company_id', 'code', 'department_id', 'grade_id', 'name', 'is_active'];
+
+    protected string $codePrefix = 'POS';
 
     protected function casts(): array
     {
@@ -20,5 +23,10 @@ class Position extends Model
     public function department(): BelongsTo
     {
         return $this->belongsTo(Department::class);
+    }
+
+    public function grade(): BelongsTo
+    {
+        return $this->belongsTo(Grade::class);
     }
 }

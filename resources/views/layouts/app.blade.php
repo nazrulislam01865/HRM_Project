@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ config('app.name') }}</title>
+    @vite(['resources/css/app.css', 'resources/js/app.js'])
+    @auth
+        <link rel="stylesheet" href="{{ route('theme', ['v' => auth()->user()->company?->updated_at?->timestamp]) }}">
+    @endauth
+</head>
+<body class="min-h-screen bg-slate-100 font-sans text-slate-800">
+@guest
+    <main class="p-4">{{ $slot }}</main>
+@endguest
+
+@auth
+    @php
+        $user = auth()->user();
+        $company = $user->company;
+        $unread = $user->unreadNotifications()->count();
+        $myEmployee = \App\Models\Employee::where('user_id', $user->id)->first();
+        $icons = [
+            'home' => 'M2.25 12l8.954-8.955a1.126 1.126 0 011.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25',
+            'users' => 'M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z',
+            'data' => 'M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125',
+            'shield' => 'M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z',
+        ];
+        $groups = [
+            ['label' => 'Workspace', 'icon' => 'home', 'items' => [
+                ['Role dashboard', 'dashboard', ''],
+                ['My approvals', 'approvals', 'profile-changes.review'],
+                ['Notifications', 'notifications', ''],
+                ['My profile', 'my-profile', ''],
+                ['Account and security', 'account', ''],
+            ]],
+            ['label' => 'Employee Onboarding & Profile', 'icon' => 'users', 'items' => [
+                ['Employee directory', 'employees', 'employees.view'],
+                ['Add employee', 'employees.create', 'employees.manage'],
+                ['Onboarding checklist', 'onboarding', 'employees.manage'],
+                ['HR Document Library', 'documents', 'documents.manage'],
+                ['Profile correction requests', 'profile-changes', 'profile-changes.review'],
+            ]],
+            ['label' => 'Master Data Setup', 'icon' => 'data', 'items' => [
+                ['Departments & positions', 'master-data', 'master-data.manage'],
+            ]],
+            ['label' => 'Reporting & Admin', 'icon' => 'shield', 'items' => [
+                ['Reports', 'reports', 'reports.view'],
+                ['Import preview and results', 'imports', 'imports.manage'],
+                ['Company settings', 'company', 'company.manage'],
+                ['Users', 'users', 'users.manage'],
+                ['Roles & access', 'roles', 'roles.manage'],
+                ['Audit log', 'audit', 'audit.view'],
+                ['Sent emails', 'sent-emails', 'audit.view'],
+            ]],
+        ];
+    @endphp
+    <div x-data="{ collapsed: localStorage.getItem('nav:collapsed') === '1', menu: false, drawer: false }" x-init="$watch('collapsed', v => localStorage.setItem('nav:collapsed', v ? '1' : '0'))" class="flex min-h-screen">
+        <div x-show="drawer" x-cloak @click="drawer = false" class="fixed inset-0 z-30 bg-black/40 md:hidden"></div>
+        <aside :class="[collapsed ? 'md:w-[72px]' : 'md:w-72', drawer ? 'translate-x-0' : '-translate-x-full md:translate-x-0']"
+               class="fixed inset-y-0 left-0 z-40 flex h-screen w-72 shrink-0 flex-col bg-brand-dark text-slate-300 shadow-xl transition-transform md:sticky md:top-0 md:transition-all">
+            <div class="flex items-center justify-between gap-2 px-4 py-4">
+                <a href="{{ route('dashboard') }}" class="flex min-w-0 items-center gap-3 text-white">
+                    @if ($company?->logo_path)
+                        <img src="{{ asset('storage/'.$company->logo_path) }}" alt="" class="h-9 w-9 shrink-0 rounded-xl object-cover">
+                    @else
+                        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand text-sm font-bold">{{ strtoupper(substr($company?->name ?? 'HR', 0, 2)) }}</span>
+                    @endif
+                    <span x-show="!collapsed || drawer" class="truncate text-[15px] font-semibold tracking-tight">{{ $company?->name ?? 'HRMS Workspace' }}</span>
+                </a>
+                <button type="button" @click="collapsed = !collapsed" class="hidden h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white md:flex" aria-label="Collapse sidebar">
+                    <svg class="h-4 w-4 transition-transform" :class="collapsed && 'rotate-180'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+                </button>
+                <button type="button" @click="drawer = false" class="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white md:hidden" aria-label="Close menu">
+                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+            </div>
+
+            <nav class="sidebar-scroll flex-1 space-y-1 overflow-y-auto px-3 pb-3" aria-label="Main">
+                @foreach ($groups as $group)
+                    @php
+                        $items = collect($group['items'])->filter(fn ($i) => $i[2] === '' || $user->can($i[2]));
+                        $current = $items->contains(fn ($i) => request()->routeIs($i[1]));
+                    @endphp
+                    @if ($items->isNotEmpty())
+                        {{-- Groups stay open or closed as the user left them; the group of the current page is always open. --}}
+                        <div x-data="{ g: {{ $current ? 'true' : "localStorage.getItem('nav:".\Illuminate\Support\Str::slug($group['label'])."') === '1'" }}, key: 'nav:{{ \Illuminate\Support\Str::slug($group['label']) }}' }"
+                             x-init="$watch('g', v => localStorage.setItem(key, v ? '1' : '0')); @if ($current) localStorage.setItem(key, '1') @endif">
+                            <button type="button" @click="collapsed && !drawer ? (collapsed = false, g = true) : g = !g"
+                                    class="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[13px] font-medium transition hover:bg-white/10 hover:text-white {{ $current ? 'text-white' : '' }}"
+                                    :title="collapsed && !drawer ? '{{ $group['label'] }}' : null">
+                                <svg class="h-5 w-5 shrink-0 {{ $current ? 'text-brand brightness-150' : 'opacity-70 group-hover:opacity-100' }}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6"><path stroke-linecap="round" stroke-linejoin="round" d="{{ $icons[$group['icon']] }}"/></svg>
+                                <span x-show="!collapsed || drawer" class="flex-1 truncate">{{ $group['label'] }}</span>
+                                <svg x-show="!collapsed || drawer" class="h-4 w-4 shrink-0 opacity-60 transition-transform" :class="g && 'rotate-180'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+                            </button>
+                            <div x-show="g && (!collapsed || drawer)" x-cloak class="mt-1 space-y-0.5 pb-2 pl-5">
+                                @foreach ($items as $item)
+                                    @php $active = request()->routeIs($item[1]); @endphp
+                                    <a href="{{ route($item[1]) }}" wire:navigate
+                                       class="relative flex items-center rounded-lg py-2 pl-5 pr-3 text-[13px] transition {{ $active ? 'bg-brand/90 font-semibold text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}"
+                                       @if ($active) aria-current="page" @endif>
+                                        <span class="absolute left-1.5 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full {{ $active ? 'bg-white' : 'bg-white/25' }}"></span>
+                                        {{ $item[0] }}
+                                    </a>
+                                @endforeach
+                            </div>
+                        </div>
+                    @endif
+                @endforeach
+            </nav>
+
+            <div class="border-t border-white/10 p-3">
+                <div class="flex items-center gap-3 rounded-xl bg-white/5 p-2">
+                    @if ($myEmployee?->photo_path)
+                        <img src="{{ route('employees.photo', $myEmployee) }}" alt="" class="h-9 w-9 shrink-0 rounded-full object-cover">
+                    @else
+                        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15 text-sm font-semibold text-white">{{ strtoupper(substr($user->name, 0, 1)) }}</span>
+                    @endif
+                    <div x-show="!collapsed || drawer" class="min-w-0 flex-1">
+                        <p class="truncate text-[13px] font-medium text-white">{{ $user->name }}</p>
+                        <p class="truncate text-xs text-slate-400">{{ $user->role?->name ?? 'No role' }}</p>
+                    </div>
+                    <form method="POST" action="{{ route('logout') }}" x-show="!collapsed || drawer">@csrf
+                        <button class="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white" aria-label="Sign out" title="Sign out">
+                            <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15M12 9l-3 3m0 0l3 3m-3-3h12.75"/></svg>
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </aside>
+
+        <div class="min-w-0 flex-1">
+            <header class="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur md:px-6">
+                <div class="flex min-w-0 items-center gap-2">
+                    <button type="button" @click="drawer = true" class="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300 md:hidden" aria-label="Open menu">
+                        <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
+                    </button>
+                    <span class="truncate text-sm font-semibold">Welcome, {{ $user->name }}</span>
+                </div>
+                <div class="relative flex items-center gap-2">
+                    <a href="{{ route('notifications') }}" wire:navigate class="relative flex h-9 w-9 items-center justify-center rounded-lg hover:bg-slate-100" aria-label="Notifications, {{ $unread }} unread">
+                        <svg class="h-5 w-5 text-slate-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6"><path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75v-.7V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0"/></svg>
+                        @if ($unread > 0)
+                            <span class="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-bold text-white">{{ $unread }}</span>
+                        @endif
+                    </a>
+                    <button type="button" @click="menu = !menu" class="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-slate-200 text-sm font-semibold" aria-label="Account menu">
+                        @if ($myEmployee?->photo_path)
+                            <img src="{{ route('employees.photo', $myEmployee) }}" alt="" class="h-9 w-9 object-cover">
+                        @else
+                            {{ strtoupper(substr($user->name, 0, 1)) }}
+                        @endif
+                    </button>
+                    <div x-show="menu" x-cloak @click.outside="menu = false" class="absolute right-0 top-11 z-10 w-48 rounded-lg border border-slate-200 bg-white p-2 text-sm shadow-lg">
+                        <p class="px-2 py-1 text-xs text-slate-500">{{ $user->role?->name ?? 'No role' }}</p>
+                        <a href="{{ route('my-profile') }}" wire:navigate class="block rounded px-2 py-1.5 hover:bg-slate-100">Profile</a>
+                        <a href="{{ route('account') }}" wire:navigate class="block rounded px-2 py-1.5 hover:bg-slate-100">Change password</a>
+                        <form method="POST" action="{{ route('logout') }}">@csrf
+                            <button class="w-full rounded px-2 py-1.5 text-left hover:bg-slate-100">Sign out</button>
+                        </form>
+                    </div>
+                </div>
+            </header>
+            <main class="mx-auto max-w-6xl p-4 md:p-6">{{ $slot }}</main>
+        </div>
+    </div>
+@endauth
+</body>
+</html>

@@ -1,0 +1,51 @@
+@import 'tailwindcss';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+
+@theme {
+    --font-sans: 'Inter', 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Company colours come from the per-company stylesheet (/theme.css) and are exposed as utilities:
+   bg-brand, text-brand, border-brand, bg-brand-dark. */
+@theme inline {
+    --color-brand: var(--brand);
+    --color-brand-dark: var(--brand-dark);
+}
+
+[x-cloak] { display: none !important; }
+
+.sidebar-scroll { scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .2) transparent; }
+
+@media print {
+    aside, header { display: none !important; }
+    main { max-width: none !important; padding: 0 !important; }
+    body { background: #fff !important; }
+}
+
+:root {
+    --brand: #3b6fe0;
+    --brand-dark: #0f172a;
+}
+
+@layer components {
+    .card { @apply rounded-xl border border-slate-200 bg-white p-5 shadow-sm; }
+    .label { @apply mb-1 block text-sm font-medium text-slate-700; }
+    .input { @apply w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-[var(--brand)] focus:ring-2 focus:ring-[var(--brand)]/20; }
+    .btn { @apply inline-flex items-center justify-center gap-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50; }
+    .btn-primary { @apply inline-flex items-center justify-center gap-1 rounded-md px-3 py-2 text-sm font-medium text-white hover:opacity-90; background: var(--brand); }
+    .error { @apply mt-1 text-sm text-red-600; }
+    .th { @apply px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500; }
+    .td { @apply px-4 py-3 text-sm; }
+    .badge { @apply inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium; }
+    .tab { @apply px-3 py-2 text-slate-600 hover:text-slate-900; }
+    .tab-active { @apply border-b-2 border-brand font-semibold text-brand hover:text-brand; }
+    .doc-head { @apply mb-3 border-b-2 border-brand pb-2 text-base font-bold; }
+
+    /* Progress bar: <progress class="progress" value="40" max="100"> */
+    .progress { @apply block h-2 w-full overflow-hidden rounded bg-slate-100; appearance: none; }
+    .progress::-webkit-progress-bar { background-color: rgb(241 245 249); }
+    .progress::-webkit-progress-value { background-color: var(--brand); border-radius: 4px; }
+    .progress::-moz-progress-bar { background-color: var(--brand); border-radius: 4px; }
+}

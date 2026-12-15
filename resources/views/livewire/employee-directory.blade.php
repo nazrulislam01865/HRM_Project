@@ -52,19 +52,19 @@
             <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600"><svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/></svg></span>
             <div><p class="text-sm text-slate-500">Active</p><p class="text-3xl font-bold">{{ $active }}</p><p class="text-xs text-slate-500">{{ $activePercent }}% of workforce</p></div>
         </div>
-        <div class="card flex gap-4">
+        <button type="button" wire:click="setChip('on_leave')" title="Show employees on leave" @class(['card flex gap-4 text-left hover:border-[var(--brand)]', 'ring-2 ring-[var(--brand)]' => $chip === 'on_leave'])>
             <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600"><svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></span>
             <div><p class="text-sm text-slate-500">On Leave</p><p class="text-3xl font-bold">{{ $onLeave }}</p><p class="text-xs text-slate-500">Current leave status</p></div>
-        </div>
-        <div class="card flex gap-4">
+        </button>
+        <button type="button" wire:click="setChip('remote')" title="Show remote employees" @class(['card flex gap-4 text-left hover:border-[var(--brand)]', 'ring-2 ring-[var(--brand)]' => $chip === 'remote'])>
             <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-violet-50 text-violet-600"><svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7M5.5 9.5V20h13V9.5"/></svg></span>
             <div><p class="text-sm text-slate-500">Remote / WFH</p><p class="text-3xl font-bold">{{ $remote }}</p><p class="text-xs text-slate-500">Remote work arrangement</p></div>
-        </div>
+        </button>
     </div>
 
     {{-- Filters --}}
     <div class="card mb-5">
-        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr_auto]">
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr_auto]">
             <div>
                 <label class="label" for="dir-search">Search</label>
                 <div class="relative">
@@ -100,6 +100,13 @@
                 <select id="dir-office" wire:model.live="office" class="input">
                     <option value="">All Offices</option>
                     @foreach ($offices as $o) <option>{{ $o }}</option> @endforeach
+                </select>
+            </div>
+            <div>
+                <label class="label" for="dir-arrangement">Work arrangement</label>
+                <select id="dir-arrangement" wire:model.live="arrangement" class="input">
+                    <option value="">All arrangements</option>
+                    @foreach ($arrangements as $value => $label) <option value="{{ $value }}">{{ $label }}</option> @endforeach
                 </select>
             </div>
             <div class="flex items-end">

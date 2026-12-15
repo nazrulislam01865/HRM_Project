@@ -66,7 +66,11 @@ test('the employee completes each section and submits', function () use ($person
     $c->call('saveAndContinue')->assertHasErrors('idDocument');
 
     $c->set('idDocument', Illuminate\Http\UploadedFile::fake()->create('id.pdf', 100, 'application/pdf'))
+        ->call('saveAndContinue')->assertHasErrors(['idType', 'idNumber']);
+    $c->set('idType', 'NID')->set('idNumber', '1990 1234-567')
+        ->set('idDocument', Illuminate\Http\UploadedFile::fake()->create('id.pdf', 100, 'application/pdf'))
         ->call('saveAndContinue')->assertHasNoErrors();
+    expect($employee->fresh()->profile->id_document_type)->toBe('NID');
     $c->call('submitProfile')->assertHasNoErrors();
 
     $employee->refresh();
@@ -141,3 +145,90 @@ test('users without the review permission cannot open the review or checklist pa
 
 
 
+
+test('certificates and previous-job letters can be uploaded per row and opened only by allowed users', function () {
+    Storage::fake('local');
+    $company = Company::create(['name' => 'A', 'code' => 'A']);
+    $me = makeUser($company, ['profile.self']);
+    $employee = employeeFor($me, $company);
+    test()->actingAs($me);
+
+    $c = Livewire::test(ProfileEdit::class, ['employee' => $employee])->call('setTab', 'education')->call('addEducation')
+        ->set('education.0.degree', 'BBA')->set('education.0.institution', 'Dhaka College')->set('education.0.field', 'Management')
+        ->set('education.0.start_year', '2015')->set('education.0.end_year', '2019')->set('education.0.location', 'Dhaka')
+        ->set('education.0.grade', 'CGPA 3.6')->set('education.0.activities', 'Debate club')
+        ->set('eduFile.0', Illuminate\Http\UploadedFile::fake()->create('degree.pdf', 50, 'application/pdf'))
+        ->assertHasNoErrors();
+    expect($c->get('education')[0]['files'][0]['name'])->toBe('degree.pdf');
+    $c->set('eduFile.0', Illuminate\Http\UploadedFile::fake()->create('virus.exe', 5))->assertHasErrors('eduFile.0');
+    $c->call('saveAndContinue')->assertHasNoErrors();
+
+    $c->call('addEmployment')->set('employment.0.company', 'Acme')->set('employment.0.title', 'Clerk')
+        ->set('empKind.0', 'Payslip')
+        ->set('empFile.0', Illuminate\Http\UploadedFile::fake()->create('payslip.pdf', 50, 'application/pdf'))
+        ->call('saveAndContinue')->assertHasNoErrors();
+    $c->set('attachmentFile.resume', Illuminate\Http\UploadedFile::fake()->create('cv.pdf', 50, 'application/pdf'))->call('saveDraft');
+
+    $profile = $employee->fresh()->profile;
+    expect($profile->employment[0]['files'][0]['kind'])->toBe('Payslip')
+        ->and($profile->attachments['resume'][0]['name'])->toBe('cv.pdf');
+
+    $path = $profile->education[0]['files'][0]['path'];
+    test()->get(route('employees.file', ['employee' => $employee, 'path' => $path]))->assertOk();
+    test()->get(route('employees.file', ['employee' => $employee, 'path' => '.env']))->assertNotFound();
+
+    $other = makeUser($company, ['profile.self']);
+    employeeFor($other, $company, 'EMP-002');
+    test()->actingAs($other)->get(route('employees.file', ['employee' => $employee, 'path' => $path]))->assertForbidden();
+});
+
+test('after submission a new passport goes to HR and is applied on approval', function () use ($personal) {
+    Storage::fake('local');
+    $company = Company::create(['name' => 'A', 'code' => 'A']);
+    $me = makeUser($company, ['profile.self']);
+    $employee = employeeFor($me, $company);
+    $employee->profileRecord()->update(['data' => $personal, 'submitted_at' => now(), 'id_document_type' => 'NID', 'id_document_number' => '111', 'id_document_path' => 'x', 'id_document_name' => 'nid.pdf']);
+    test()->actingAs($me);
+
+    Livewire::test(ProfileEdit::class, ['employee' => $employee->fresh()])->call('setTab', 'documents')
+        ->set('idType', 'Passport')->set('idNumber', 'a1234567')->set('reason', 'Got a passport')
+        ->set('idDocument', Illuminate\Http\UploadedFile::fake()->create('passport.pdf', 50, 'application/pdf'))
+        ->call('saveAndContinue')->assertHasNoErrors();
+    expect($employee->fresh()->profile->id_document_type)->toBe('NID');
+
+    $request = ProfileChangeRequest::first();
+    test()->actingAs(makeUser($company, ['profile-changes.review']));
+    Livewire::test(ProfileChangeReview::class)->set('selected', [$request->id => ['id_document']])->call('decide', $request->id, 'approved');
+
+    $profile = $employee->fresh()->profile;
+    expect($profile->id_document_type)->toBe('Passport')->and($profile->id_document_number)->toBe('A1234567')
+        ->and($profile->id_document_name)->toBe('passport.pdf');
+});
+
+test('the profile pages show the prototype layout with locked work details and every tab', function () {
+    $company = Company::create(['name' => 'A', 'code' => 'A']);
+    $me = makeUser($company, ['profile.self']);
+    $employee = employeeFor($me, $company);
+    test()->actingAs($me);
+
+    test()->get("/employees/{$employee->id}/edit")->assertOk()
+        ->assertSeeInOrder(['Personal Information', 'Education', 'Employment History', 'Documents', 'Profile Change History', 'HR Documents'])
+        ->assertSee('Managed by HR')->assertSee('Locked')->assertSee('Onboarding progress');
+    Livewire::test(ProfileEdit::class, ['employee' => $employee])->call('setTab', 'documents')->assertSee('NID / Passport')->assertSee('Résumé / CV');
+    Livewire::test(ProfileView::class, ['employee' => $employee])->call('setTab', 'documents')->assertSee('Proof of address');
+});
+test('every education field must be filled in to save the tab, but a draft may be partial', function () {
+    $company = Company::create(['name' => 'A', 'code' => 'A']);
+    $me = makeUser($company, ['profile.self']);
+    $employee = employeeFor($me, $company);
+    test()->actingAs($me);
+
+    $c = Livewire::test(ProfileEdit::class, ['employee' => $employee])->call('setTab', 'education')->call('addEducation')
+        ->set('education.0.degree', 'BBA')->set('education.0.institution', 'Dhaka College');
+    $c->call('saveAndContinue')->assertHasErrors([
+        'education.0.field', 'education.0.start_year', 'education.0.end_year',
+        'education.0.location', 'education.0.grade', 'education.0.activities',
+    ])->assertSee('The field of study field is required.');
+    $c->call('saveDraft')->assertHasNoErrors();
+    expect($employee->fresh()->profile->isSectionSaved('education'))->toBeFalse();
+});

@@ -32,7 +32,7 @@
 
     <section class="card p-0">
         <div class="flex gap-2 overflow-x-auto border-b border-slate-200 px-4 text-sm" role="tablist">
-            @foreach (['all' => 'All Assignments', 'pending' => 'Pending', 'responses' => 'Needs HR Response', 'completed' => 'Completed', 'overdue' => 'Overdue', 'drafts' => 'Drafts / Revoked'] as $key => $label)
+            @foreach (['all' => 'All Assignments', 'pending' => 'Pending', 'responses' => 'Needs HR Response', 'replied' => 'HR Replied', 'completed' => 'Completed', 'overdue' => 'Overdue', 'drafts' => 'Drafts / Revoked'] as $key => $label)
                 <button type="button" role="tab" wire:click="setTab('{{ $key }}')" @class(['tab whitespace-nowrap', 'tab-active' => $tab === $key])>{{ $label }} ({{ $counts[$key] }})</button>
             @endforeach
         </div>
@@ -60,7 +60,7 @@
                 <div>
                     <label class="mb-1 block text-xs text-slate-500" for="tr-status">Status</label>
                     <select id="tr-status" wire:model.live="status" class="input w-auto">
-                        <option value="">All</option><option value="pending">Pending</option><option value="responses">Needs HR response</option><option value="completed">Completed</option><option value="overdue">Overdue</option>
+                        <option value="">All</option><option value="pending">Pending</option><option value="responses">Needs HR response</option><option value="replied">HR replied</option><option value="completed">Completed</option><option value="overdue">Overdue</option>
                     </select>
                 </div>
             @endif
@@ -89,7 +89,7 @@
                     'overdue' => $doc->requires_signature ? 'Awaiting signature' : 'Awaiting acknowledgment',
                     'declined' => ($doc->response_type === 'decline' ? 'Employee declined: “' : 'Employee asked: “').\Illuminate\Support\Str::limit((string) $doc->employee_comment, 60).'”',
                     'draft' => 'Not sent yet',
-                    'revoked' => 'Revoked',
+                    'revoked' => $doc->messages->contains('kind', 'withdrawn') ? 'Withdrawn by HR after the employee responded' : 'Revoked',
                     default => ($doc->requires_signature ? 'Employee: Pending • HR: Ready' : ($doc->viewed_at ? 'Employee: Opened' : 'Employee: Not opened')).($doc->reminded_at ? ' • Reminded '.$doc->reminded_at->format('j M') : ''),
                 };
             };
@@ -113,6 +113,7 @@
                             $open = $allExpanded || in_array($employee->id, $expanded, true);
                             $summary = $docs->groupBy(fn ($d) => $d->state())->map->count();
                             $waiting = $docs->filter(fn ($d) => in_array($d->state(), ['pending', 'overdue'], true))->count();
+                            $hrReplied = $docs->filter(fn ($d) => $d->state() !== 'declined' && $d->messages->contains('author', 'hr'))->count();
                         @endphp
                         <tbody wire:key="grp-{{ $employee->id }}" class="border-t border-slate-200">
                             <tr @class(['bg-blue-50/40' => $open])>
@@ -137,6 +138,7 @@
                                         @foreach (['completed' => ['Completed', 'bg-green-50 text-green-700 ring-green-200'], 'pending' => ['Pending', 'bg-amber-50 text-amber-700 ring-amber-200'], 'overdue' => ['Overdue', 'bg-red-50 text-red-700 ring-red-200'], 'declined' => ['Need Response', 'bg-purple-50 text-purple-700 ring-purple-200'], 'draft' => ['Draft', 'bg-slate-100 text-slate-600 ring-slate-200'], 'revoked' => ['Revoked', 'bg-slate-100 text-slate-600 ring-slate-200']] as $state => [$label, $classes])
                                             @if ($summary->get($state))<span class="pill {{ $classes }}">{{ $summary->get($state) }} {{ $label }}</span>@endif
                                         @endforeach
+                                        @if ($hrReplied)<span class="pill bg-blue-50 text-blue-700 ring-blue-200" title="HR answered a question or decline">{{ $hrReplied }} HR Replied</span>@endif
                                     </div>
                                 </td>
                                 <td class="td whitespace-nowrap text-slate-600">{{ $summary->get('completed', 0) }} of {{ $docs->whereNotIn('status', ['draft', 'revoked'])->count() }} signed</td>

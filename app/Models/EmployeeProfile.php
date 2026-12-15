@@ -12,16 +12,74 @@ class EmployeeProfile extends Model
 
     public const SECTIONS = ['personal' => 'Personal Information', 'education' => 'Education', 'employment' => 'Employment History', 'documents' => 'Documents'];
 
+    /** The ID document must be one of these. */
+    public const ID_TYPES = ['NID' => 'National ID card (NID)', 'Passport' => 'Passport'];
+
+    /** Optional files on the Documents tab: slot => label. */
+    public const ATTACHMENT_SLOTS = ['resume' => 'Résumé / CV', 'address_proof' => 'Proof of address', 'additional' => 'Additional documents'];
+
+    /** What an uploaded education file is. */
+    public const EDUCATION_FILE_KINDS = ['Certificate', 'Transcript / mark sheet', 'Other'];
+
+    /** What an uploaded previous-employment file is. */
+    public const EMPLOYMENT_FILE_KINDS = ['Payslip', 'Resignation / release letter', 'Experience certificate', 'Recognition letter', 'Other'];
+
+    /** Accepted upload types and size (KB) for every profile file. */
+    public const FILE_MIMES = 'pdf,png,jpg,jpeg,doc,docx';
+
+    public const FILE_MAX_KB = 10240;
+
+    /** Files inside a change-request payload (rows, an attachment list or an ID document): path => name. */
+    public static function filesIn(mixed $payload): array
+    {
+        if (! is_array($payload)) {
+            return [];
+        }
+        if (isset($payload['path'], $payload['name']) && is_string($payload['path'])) {
+            return [$payload['path'] => $payload['name']];
+        }
+        $files = [];
+        foreach ($payload as $item) {
+            if (is_array($item)) {
+                $files += self::filesIn(isset($item['files']) ? $item['files'] : $item);
+            }
+        }
+
+        return $files;
+    }
+
+    /** Every stored file this profile points at: path => original name. */
+    public function files(): array
+    {
+        $files = [];
+        if ($this->id_document_path) {
+            $files[$this->id_document_path] = $this->id_document_name;
+        }
+        foreach ([...($this->education ?? []), ...($this->employment ?? [])] as $row) {
+            foreach ($row['files'] ?? [] as $file) {
+                $files[$file['path']] = $file['name'];
+            }
+        }
+        foreach ($this->attachments ?? [] as $slotFiles) {
+            foreach ($slotFiles as $file) {
+                $files[$file['path']] = $file['name'];
+            }
+        }
+
+        return $files;
+    }
+
     protected $fillable = [
         'company_id', 'employee_id', 'data', 'education', 'employment',
-        'id_document_path', 'id_document_name', 'saved_sections', 'submitted_at',
+        'id_document_path', 'id_document_name', 'id_document_type', 'id_document_number', 'attachments',
+        'saved_sections', 'submitted_at',
     ];
 
     protected function casts(): array
     {
         return [
             'data' => 'array', 'education' => 'array', 'employment' => 'array',
-            'saved_sections' => 'array', 'submitted_at' => 'datetime',
+            'saved_sections' => 'array', 'submitted_at' => 'datetime', 'attachments' => 'array',
         ];
     }
 

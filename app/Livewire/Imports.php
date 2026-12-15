@@ -62,6 +62,8 @@ class Imports extends Component
             $email = strtolower($r['work_email']);
             if ($r['name'] === '') {
                 $errors[] = 'Name is required';
+            } elseif (! \App\Rules\PersonName::passes($r['name'])) {
+                $errors[] = 'Name may only contain letters, spaces, hyphens, apostrophes and full stops';
             }
             if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 $errors[] = 'Work email is not valid';

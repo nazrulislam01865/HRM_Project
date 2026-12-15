@@ -37,17 +37,17 @@
         <div class="grid gap-4 md:grid-cols-2">
             <div>
                 <label class="label">First name <span class="text-red-600">*</span></label>
-                <input wire:model="firstName" class="input" autocomplete="given-name">
+                <input wire:model.live.blur="firstName" class="input" autocomplete="given-name">
                 @error('firstName') <p class="error">{{ $message }}</p> @enderror
             </div>
             <div>
                 <label class="label">Last name <span class="text-red-600">*</span></label>
-                <input wire:model="lastName" class="input" autocomplete="family-name">
+                <input wire:model.live.blur="lastName" class="input" autocomplete="family-name">
                 @error('lastName') <p class="error">{{ $message }}</p> @enderror
             </div>
             <div>
                 <label class="label">Work email <span class="text-red-600">*</span></label>
-                <input type="email" wire:model="workEmail" class="input">
+                <input type="email" wire:model.live.blur="workEmail" class="input">
                 @error('workEmail') <p class="error">{{ $message }}</p> @enderror
             </div>
             <div>

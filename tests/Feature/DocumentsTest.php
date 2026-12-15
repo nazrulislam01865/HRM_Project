@@ -108,13 +108,13 @@ test('after submission education, employment and the ID document also need HR ap
     $employee->profileRecord()->update(['submitted_at' => now(), 'education' => [['institution' => 'Old U', 'degree' => 'BSc']], 'id_document_path' => 'x', 'id_document_name' => 'old.pdf']);
     test()->actingAs($me);
 
-    $edu = [['institution' => 'New U', 'degree' => 'MSc', 'field' => '', 'start_year' => '', 'end_year' => '']];
+    $edu = [['institution' => 'New U', 'degree' => 'MSc', 'field' => 'Physics', 'start_year' => '2020', 'end_year' => '2022', 'location' => 'Dhaka', 'grade' => 'A', 'activities' => 'Thesis']];
     $c = Livewire::test(ProfileEdit::class, ['employee' => $employee])->set('tab', 'education')->set('education', $edu);
     $c->call('saveAndContinue')->assertHasErrors('reason');
     $c->set('reason', 'Finished masters')->call('saveAndContinue')->assertHasNoErrors();
     expect($employee->fresh()->profile->education[0]['institution'])->toBe('Old U');
 
-    Livewire::test(ProfileEdit::class, ['employee' => $employee])->set('tab', 'documents')->set('reason', 'New passport')
+    Livewire::test(ProfileEdit::class, ['employee' => $employee])->set('tab', 'documents')->set('reason', 'New passport')->set('idType', 'Passport')->set('idNumber', 'A123')
         ->set('idDocument', Illuminate\Http\UploadedFile::fake()->create('new.pdf', 50, 'application/pdf'))->call('saveAndContinue')->assertHasNoErrors();
     expect($employee->fresh()->profile->id_document_name)->toBe('old.pdf')->and(ProfileChangeRequest::count())->toBe(2);
 
@@ -309,4 +309,63 @@ test('HR can revise or withdraw a declined document', function () {
     Livewire::test(\App\Livewire\DocumentRespond::class, ['employeeDocument' => $row->fresh()])->set('action', 'withdrawn')->set('note', 'We will issue a new one.')->call('submit')->assertHasNoErrors();
     expect($row->fresh()->state())->toBe('revoked')->and($row->messages()->count())->toBe(4);
     test()->get("/documents/assignments/{$row->id}/respond")->assertNotFound();
+});
+test('tracking shows a clarification, then that HR replied, with the conversation on demand', function () {
+    Mail::fake();
+    $company = Company::create(['name' => 'A', 'code' => 'A']);
+    $hr = makeUser($company, ['documents.manage']);
+    $me = makeUser($company, ['profile.self']);
+    $employee = employeeFor($me, $company);
+    test()->actingAs($hr);
+    [$doc] = app(App\Services\DocumentService::class)->assign(makeTemplate($company), $employee);
+
+    test()->actingAs($me);
+    Livewire::test(App\Livewire\DocumentReview::class, ['employeeDocument' => $doc->fresh()])
+        ->set('comment', 'What does clause 3 mean?')->call('decline', 'clarification');
+
+    test()->actingAs($hr);
+    $t = Livewire::test(App\Livewire\DocumentTracking::class)->set('grouped', false);
+    $t->assertSee('Clarification Requested')->assertSee('Show conversation (1)')->assertDontSee('Asked for clarification');
+    $t->call('toggleThread', $doc->id)->assertSee('Asked for clarification')->assertSee('Conversation with the employee');
+
+    Livewire::test(App\Livewire\DocumentRespond::class, ['employeeDocument' => $doc->fresh()])
+        ->set('action', 'reply')->set('note', 'It covers confidentiality.')->call('submit');
+
+    $t = Livewire::test(App\Livewire\DocumentTracking::class)->set('grouped', false);
+    $t->assertSee('Pending Signature')->assertSee('HR replied')->assertSee('Show conversation (2)');
+    $t->call('toggleThread', $doc->id)->assertSee('It covers confidentiality.');
+    Livewire::test(App\Livewire\DocumentTracking::class)->call('setTab', 'replied')->assertSee($employee->display_name)->assertSee('1 HR Replied');
+    Livewire::test(App\Livewire\DocumentTracking::class)->call('setTab', 'responses')->assertDontSee($employee->display_name);
+});
+test('HR can move an unsigned assignment to draft or revoke it, and both show under Drafts / Revoked', function () {
+    Mail::fake();
+    $company = Company::create(['name' => 'A', 'code' => 'A']);
+    $hr = makeUser($company, ['documents.manage']);
+    $me = makeUser($company, ['profile.self']);
+    $employee = employeeFor($me, $company);
+    $service = app(App\Services\DocumentService::class);
+    [$toDraft] = $service->assign(makeTemplate($company, 'NDA'), $employee);
+    [$toRevoke] = $service->assign(makeTemplate($company, 'Handbook'), $employee);
+    test()->actingAs($hr);
+
+    Livewire::test(App\Livewire\DocumentTracking::class)->call('moveToDraft', $toDraft->id);
+    Livewire::test(App\Livewire\DocumentTracking::class)->call('revoke', $toRevoke->id);
+
+    expect($toDraft->fresh()->status)->toBe('draft')->and($toRevoke->fresh()->status)->toBe('revoked');
+    expect($employee->documents()->count())->toBe(0);
+
+    Livewire::test(App\Livewire\DocumentTracking::class)->set('grouped', false)->call('setTab', 'drafts')
+        ->assertSee('NDA')->assertSee('Handbook')->assertSee('Draft')->assertSee('Revoked');
+});
+
+test('a signed document cannot be moved to draft or revoked', function () {
+    Mail::fake();
+    $company = Company::create(['name' => 'A', 'code' => 'A']);
+    $hr = makeUser($company, ['documents.manage']);
+    $employee = employeeFor(makeUser($company, ['profile.self']), $company);
+    [$doc] = app(App\Services\DocumentService::class)->assign(makeTemplate($company), $employee);
+    $doc->update(['accepted_at' => now()]);
+    test()->actingAs($hr);
+
+    Livewire::test(App\Livewire\DocumentTracking::class)->call('moveToDraft', $doc->id)->assertNotFound();
 });

@@ -46,9 +46,19 @@ class DocumentTracking extends Component
 
     public bool $allExpanded = false;
 
+    /** Assignments whose employee ↔ HR conversation is open under the row. */
+    public array $threads = [];
+
+    public function toggleThread(int $id): void
+    {
+        $this->threads = in_array($id, $this->threads, true)
+            ? array_values(array_diff($this->threads, [$id]))
+            : [...$this->threads, $id];
+    }
+
     public function mount(): void
     {
-        if (! in_array($this->tab, ['all', 'pending', 'responses', 'completed', 'overdue', 'drafts'], true)) {
+        if (! in_array($this->tab, ['all', 'pending', 'responses', 'replied', 'completed', 'overdue', 'drafts'], true)) {
             $this->tab = 'all';
         }
         if ($this->employee) {
@@ -108,6 +118,9 @@ class DocumentTracking extends Component
             // Waiting on the employee: reminders go only here (a clarification waits on HR, not them).
             'waiting' => $query->where('status', 'sent')->whereNull('accepted_at')->whereNull('declined_at'),
             'responses' => $query->where('status', 'sent')->whereNull('accepted_at')->whereNotNull('declined_at'),
+            // HR answered a question or decline (reply, revision or withdrawal), whatever happened next.
+            'replied' => $query->whereIn('status', ['sent', 'revoked'])->whereNull('declined_at')
+                ->whereHas('messages', fn ($m) => $m->where('author', 'hr')),
             default => $query->where('status', 'sent'),
         };
     }
@@ -174,6 +187,16 @@ class DocumentTracking extends Component
         session()->flash('status', "Deadline extended to {$assignment->due_at->format('j M Y')}.");
     }
 
+    /** Take an unsigned assignment back to draft: the employee stops seeing it, and HR can send it again later. */
+    public function moveToDraft(int $id): void
+    {
+        $assignment = EmployeeDocument::where('status', 'sent')->whereNull('accepted_at')->whereNull('declined_at')->findOrFail($id);
+        $assignment->update(['status' => 'draft']);
+        AuditLog::record('Document moved to draft', 'Employee', $assignment->title);
+        session()->flash('status', "“{$assignment->title}” is back in Drafts. The employee no longer sees it.");
+        $this->tab = 'drafts';
+    }
+
     public function revoke(int $id): void
     {
         $assignment = EmployeeDocument::where('status', 'sent')->whereNull('accepted_at')->findOrFail($id);
@@ -215,6 +238,7 @@ class DocumentTracking extends Component
             'completed' => self::applyState($base(), 'completed')->count(),
             'overdue' => self::applyState($base(), 'overdue')->count(),
             'responses' => self::applyState($base(), 'responses')->count(),
+            'replied' => self::applyState($base(), 'replied')->count(),
             'drafts' => self::applyState($base(), 'drafts')->count(),
         ];
 
@@ -223,10 +247,10 @@ class DocumentTracking extends Component
         if ($this->grouped) {
             $employeeIds = $this->filtered()->select('employee_id');
             $groups = Employee::with(['position', 'department'])->whereIn('id', $employeeIds)->orderBy('display_name')->paginate(10);
-            $docs = $this->filtered()->whereIn('employee_id', $groups->pluck('id'))->orderByDesc('assigned_at')->get()->groupBy('employee_id');
+            $docs = $this->filtered()->with('messages.user')->whereIn('employee_id', $groups->pluck('id'))->orderByDesc('assigned_at')->get()->groupBy('employee_id');
             $groups->getCollection()->each(fn ($e) => $e->setRelation('trackedDocuments', $docs->get($e->id, collect())));
         } else {
-            $rows = $this->filtered()->with(['employee.position', 'employee.department'])->orderByDesc('assigned_at')->paginate(15);
+            $rows = $this->filtered()->with(['employee.position', 'employee.department', 'messages.user'])->orderByDesc('assigned_at')->paginate(15);
         }
 
         return view('livewire.document-tracking', [

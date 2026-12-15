@@ -18,8 +18,19 @@
         {{ $deadline?->format('j M Y') ?? '—' }}
         @if ($doc->due_at && ! $doc->due_at->isSameDay($deadline))<p class="text-xs font-normal text-slate-400">Doc due {{ $doc->due_at->format('j M Y') }}</p>@endif
     </td>
-    <td class="td"><span class="pill {{ $doc->stateClasses() }}">{{ $doc->stateLabel() }}</span></td>
-    <td class="td text-slate-600">{{ $progress($doc) }}</td>
+    <td class="td">
+        <span class="pill {{ $doc->stateClasses() }}">{{ $doc->stateLabel() }}</span>
+        @php $last = $doc->messages->last(); @endphp
+        @if ($last)
+            @if ($last->author === 'hr')
+                <span class="pill mt-1 bg-blue-50 text-blue-700 ring-blue-200">{{ ['revised' => 'HR revised', 'withdrawn' => 'HR withdrew'][$last->kind] ?? 'HR replied' }} · {{ $last->created_at->format('j M') }}</span>
+            @endif
+            <button type="button" wire:click="toggleThread({{ $doc->id }})" aria-expanded="{{ in_array($doc->id, $threads, true) ? 'true' : 'false' }}"
+                    class="mt-1 block text-left text-xs text-[var(--brand)] hover:underline">
+                {{ in_array($doc->id, $threads, true) ? 'Hide' : 'Show' }} conversation ({{ $doc->messages->count() }})
+            </button>
+        @endif
+    </td>    <td class="td text-slate-600">{{ $progress($doc) }}</td>
     <td class="td">
         <div class="flex items-center justify-end gap-1">
             @if ($state === 'declined')
@@ -43,6 +54,9 @@
                     <a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate role="menuitem" tabindex="-1" class="menu-item">View document</a>
                     <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="extend({{ $doc->id }})">Extend deadline 7 days</button>
                     <a href="{{ route('employee-documents.download', $doc) }}" role="menuitem" tabindex="-1" class="menu-item">Download PDF</a>
+                    @if (in_array($state, ['pending', 'overdue'], true))
+                        <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="moveToDraft({{ $doc->id }})" wire:confirm="Move “{{ $doc->title }}” back to Drafts? The employee will no longer see it until you send it again.">Move to draft</button>
+                    @endif
                     <button type="button" role="menuitem" tabindex="-1" class="menu-item text-red-600" wire:click="revoke({{ $doc->id }})" wire:confirm="Revoke “{{ $doc->title }}”? The employee will no longer see it.">Revoke</button>
                 @elseif ($state === 'completed')
                     <a href="{{ route('employees.show', ['employee' => $doc->employee_id, 'tab' => 'hrdocs', 'from' => 'tracking']) }}" wire:navigate role="menuitem" tabindex="-1" class="menu-item">Open employee record</a>
@@ -56,3 +70,10 @@
         </div>
     </td>
 </tr>
+@if ($doc->messages->isNotEmpty() && in_array($doc->id, $threads, true))
+    <tr wire:key="thread-{{ $doc->id }}" class="bg-slate-50/70">
+        <td colspan="6" @class(['px-5 py-3', 'pl-20' => $nested])>
+            @include('livewire.partials.document-thread', ['messages' => $doc->messages, 'viewerIsHr' => true])
+        </td>
+    </tr>
+@endif

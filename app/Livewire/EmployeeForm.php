@@ -11,6 +11,7 @@ use App\Models\Department;
 use App\Models\Employee;
 use App\Models\HrDocument;
 use App\Models\Position;
+use App\Rules\PersonName;
 use Illuminate\Validation\Rule;
 use Livewire\Component;
 
@@ -114,6 +115,42 @@ class EmployeeForm extends Component
         }
     }
 
+    /** Work email must be unique: no two employees (or logins) may share one. */
+    private function emailRules(): array
+    {
+        $companyId = auth()->user()->company_id;
+
+        return [
+            'required', 'email', 'max:190',
+            function ($attribute, $value, $fail) use ($companyId) {
+                $email = strtolower(trim((string) $value));
+                $existing = Employee::where('company_id', $companyId)->whereRaw('lower(work_email) = ?', [$email])->first();
+                if ($existing) {
+                    $fail("This work email already belongs to {$existing->display_name} ({$existing->employee_code}). Each employee needs their own work email.");
+
+                    return;
+                }
+                if ($this->createLogin && User::withoutGlobalScopes()->whereRaw('lower(email) = ?', [$email])->exists()) {
+                    $fail('A login with this email already exists. Use a different work email, or untick "Create login".');
+                }
+            },
+        ];
+    }
+
+    /** Check names and the work email as soon as the field is left, not only on save. */
+    public function updated(string $property): void
+    {
+        $rules = [
+            'firstName' => ['required', 'string', 'max:100', new PersonName],
+            'lastName' => ['required', 'string', 'max:100', new PersonName],
+            'workEmail' => $this->emailRules(),
+        ];
+        if (isset($rules[$property])) {
+            $this->validateOnly($property, [$property => $rules[$property]], [], [
+                'firstName' => 'first name', 'lastName' => 'last name', 'workEmail' => 'work email',
+            ]);
+        }
+    }
     /** Positions follow the chosen department, so a stale selection is cleared. */
     public function updatedDepartmentId(): void
     {
@@ -124,13 +161,12 @@ class EmployeeForm extends Component
     {
         $companyId = auth()->user()->company_id;
 
+        $this->workEmail = strtolower(trim($this->workEmail));
+
         $this->validate([
-            'firstName' => 'required|string|max:100',
-            'lastName' => 'required|string|max:100',
-            'workEmail' => [
-                'required', 'email', 'max:190',
-                Rule::unique('employees', 'work_email')->where('company_id', $companyId),
-            ],
+            'firstName' => ['required', 'string', 'max:100', new PersonName],
+            'lastName' => ['required', 'string', 'max:100', new PersonName],
+            'workEmail' => $this->emailRules(),
             'departmentId' => [
                 'required',
                 Rule::exists('departments', 'id')->where('company_id', $companyId)->where('is_active', true),
@@ -156,8 +192,10 @@ class EmployeeForm extends Component
             'deadlineChoice' => ['required', Rule::in(['policy', '3', '5', '7', '10', '14', 'custom'])],
             'customDays' => ['exclude_unless:deadlineChoice,custom', 'required', 'integer', 'between:1,60'],
             'documentIds' => ['array'],
-            'documentIds.*' => [Rule::exists('hr_documents', 'id')->where('company_id', $companyId)->whereNull('archived_at')],
-        ], [], [
+            'documentIds.*' => [Rule::exists('hr_documents', 'id')->where('company_id', $companyId)->whereNull('archived_at')->where('status', 'active')],
+        ], [
+            'documentIds.*.exists' => 'One of the ticked documents is no longer available (archived or back in draft). Untick it and try again.',
+        ], [
             'firstName' => 'first name', 'lastName' => 'last name', 'workPhone' => 'work phone', 'workEmail' => 'work email', 'departmentId' => 'department',
             'positionId' => 'position', 'joinDate' => 'join date', 'workCountry' => 'work country',
             'officeCity' => 'office city', 'employmentType' => 'employment type',
@@ -212,8 +250,23 @@ class EmployeeForm extends Component
             }
         }
 
-        foreach (HrDocument::assignable()->whereIn('id', $this->documentIds)->get() as $document) {
-            $document->assignTo($employee->fresh());
+        // Send every ticked document and say which ones went, so HR can see it worked.
+        $sent = [];
+        $failed = [];
+        foreach (HrDocument::assignable()->whereIn('id', array_map('intval', $this->documentIds))->orderBy('title')->get() as $document) {
+            try {
+                $document->assignTo($employee->fresh());
+                $sent[] = $document->title;
+            } catch (\Throwable $e) {
+                report($e);
+                $failed[] = $document->title;
+            }
+        }
+        if ($sent) {
+            $message .= ' '.count($sent).' '.(count($sent) === 1 ? 'document' : 'documents').' sent for acknowledgment: '.implode(', ', $sent).'.';
+        }
+        if ($failed) {
+            $message .= ' Could not send: '.implode(', ', $failed).'. Assign '.(count($failed) === 1 ? 'it' : 'them').' from HR Document Library > Assign Document.';
         }
 
         // The employee now exists, so the draft it came from is no longer needed.

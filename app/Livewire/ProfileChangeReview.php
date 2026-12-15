@@ -132,12 +132,18 @@ class ProfileChangeReview extends Component
                     match ($change['key']) {
                         'education' => $profile->education = $payload,
                         'employment' => $profile->employment = $payload,
-                        'id_document' => $profile->fill(['id_document_path' => $payload['path'], 'id_document_name' => $payload['name']]),
+                        'id_document' => $profile->fill(array_filter([
+                            'id_document_path' => $payload['path'] ?? null,
+                            'id_document_name' => $payload['name'] ?? null,
+                            'id_document_type' => $payload['type'] ?? null,
+                            'id_document_number' => $payload['number'] ?? null,
+                        ], fn ($v) => $v !== null)),
+                        'attachments' => $profile->attachments = $payload,
                         default => $data[$change['key']] = $change['requested'],
                     };
                 } else {
                     $change['comment'] = $comment;
-                    if ($change['key'] === 'id_document' && $payload) {
+                    if ($change['key'] === 'id_document' && ! empty($payload['path'])) {
                         Storage::disk('local')->delete($payload['path']);
                     }
                 }

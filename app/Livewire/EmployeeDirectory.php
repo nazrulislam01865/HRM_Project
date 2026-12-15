@@ -15,7 +15,10 @@ class EmployeeDirectory extends Component
     use WithPagination;
 
     /** Quick filter chips under the filters: key => label. */
-    public const CHIPS = ['all' => 'All', 'Permanent' => 'Permanent', 'Probation' => 'Probation', 'Intern' => 'Intern', 'remote' => 'Remote', 'on_leave' => 'On Leave'];
+    public const CHIPS = ['all' => 'All', 'onsite' => 'On-site', 'remote' => 'Remote', 'hybrid' => 'Hybrid', 'on_leave' => 'On Leave', 'Permanent' => 'Permanent', 'Probation' => 'Probation', 'Intern' => 'Intern'];
+
+    /** Work arrangement filter: value => label. On-site means the Office arrangement. */
+    public const ARRANGEMENTS = ['Office' => 'On-site (Office)', 'Hybrid' => 'Hybrid', 'Remote' => 'Remote / WFH'];
 
     public string $search = '';
 
@@ -27,6 +30,10 @@ class EmployeeDirectory extends Component
 
     public string $office = '';
 
+    #[Url(except: '')]
+    public string $arrangement = '';
+
+    #[Url(except: 'all')]
     public string $chip = 'all';
 
     #[Url(as: 'view')]
@@ -52,7 +59,7 @@ class EmployeeDirectory extends Component
 
     public function clearFilters(): void
     {
-        $this->reset('search', 'country', 'departmentId', 'status', 'office', 'chip');
+        $this->reset('search', 'country', 'departmentId', 'status', 'office', 'arrangement', 'chip');
         $this->resetPage();
     }
 
@@ -71,13 +78,16 @@ class EmployeeDirectory extends Component
             ->when($this->country, fn ($q) => $q->where('work_country', $this->country))
             ->when($this->departmentId, fn ($q) => $q->where('department_id', $this->departmentId))
             ->when($this->status, fn ($q) => $q->where('status', $this->status))
-            ->when($this->office, fn ($q) => $q->where('office_city', $this->office));
+            ->when($this->office, fn ($q) => $q->where('office_city', $this->office))
+            ->when(isset(self::ARRANGEMENTS[$this->arrangement]), fn ($q) => $q->where('work_arrangement', $this->arrangement));
     }
 
     private function applyChip(Builder $q, string $chip): Builder
     {
         return match ($chip) {
             'remote' => $q->where('work_arrangement', 'Remote'),
+            'onsite' => $q->where('work_arrangement', 'Office'),
+            'hybrid' => $q->where('work_arrangement', 'Hybrid'),
             'on_leave' => $q->where('status', 'on_leave'),
             'all' => $q,
             default => $q->where('employment_type', $chip),
@@ -94,11 +104,11 @@ class EmployeeDirectory extends Component
 
         return response()->streamDownload(function () use ($rows, $safe) {
             $out = fopen('php://output', 'w');
-            fputcsv($out, ['Employee ID', 'Name', 'Position', 'Department', 'Contact number', 'Email', 'Employment type', 'Joined', 'Status']);
+            fputcsv($out, ['Employee ID', 'Name', 'Position', 'Department', 'Contact number', 'Email', 'Employment type', 'Work arrangement', 'Joined', 'Status']);
             foreach ($rows as $e) {
                 fputcsv($out, array_map($safe, [
                     $e->employee_code, $e->display_name, $e->position?->name, $e->department?->name, $e->work_phone,
-                    $e->work_email, $e->employment_type, $e->join_date?->format('d M Y'), self::statusLabel($e->status),
+                    $e->work_email, $e->employment_type, $e->work_arrangement, $e->join_date?->format('d M Y'), self::statusLabel($e->status),
                 ]));
             }
             fclose($out);
@@ -133,6 +143,7 @@ class EmployeeDirectory extends Component
             'activePercent' => $total ? (int) round($active / $total * 100) : 0,
             'onLeave' => Employee::where('status', 'on_leave')->count(),
             'remote' => Employee::where('work_arrangement', 'Remote')->count(),
+            'arrangements' => self::ARRANGEMENTS,
             'departments' => Department::orderBy('name')->get(),
             'countries' => Employee::COUNTRIES,
             'offices' => Employee::whereNotNull('office_city')->distinct()->orderBy('office_city')->pluck('office_city'),

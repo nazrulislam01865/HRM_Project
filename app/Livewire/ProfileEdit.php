@@ -11,7 +11,36 @@ use Livewire\WithFileUploads;
 
 class ProfileEdit extends Component
 {
+    use Concerns\ProfilePage;
     use WithFileUploads;
+
+    /** Tabs that hold a form; the last two only show information. */
+    private const FORM_TABS = ['personal', 'education', 'employment', 'documents'];
+
+    private const TABS = ['personal', 'education', 'employment', 'documents', 'history', 'hrdocs'];
+
+    private const EDU_ROW = ['degree' => '', 'institution' => '', 'field' => '', 'start_year' => '', 'end_year' => '', 'location' => '', 'grade' => '', 'activities' => '', 'files' => []];
+
+    private const EMP_ROW = ['company' => '', 'title' => '', 'employment_type' => '', 'start_date' => '', 'end_date' => '', 'country' => '', 'city' => '', 'industry' => '', 'description' => '', 'files' => []];
+
+    /** NID or Passport. */
+    public string $idType = '';
+
+    public string $idNumber = '';
+
+    /** @var array<string, array<int, array<string, string>>> résumé, proof of address, additional */
+    public array $attachments = [];
+
+    /** New files waiting to be stored, keyed by row index (education / employment) or slot. */
+    public array $eduFile = [];
+
+    public array $eduKind = [];
+
+    public array $empFile = [];
+
+    public array $empKind = [];
+
+    public array $attachmentFile = [];
 
     public Employee $employee;
 
@@ -68,7 +97,7 @@ class ProfileEdit extends Component
         abort_unless(auth()->user()->can('update', $employee), 403);
 
         $this->employee = $employee;
-        if (! in_array($this->tab, ['personal', 'education', 'employment', 'documents'], true)) {
+        if (! in_array($this->tab, self::TABS, true)) {
             $this->tab = 'personal';
         }
         $profile = $employee->profileRecord();
@@ -82,8 +111,109 @@ class ProfileEdit extends Component
         if ($this->data['full_legal_name'] === '' && ! $profile->submitted_at) {
             $this->data['full_legal_name'] = $employee->display_name;
         }
-        $this->education = $profile->education ?: [];
-        $this->employment = $profile->employment ?: [];
+        $this->education = self::normaliseRows($profile->education, self::EDU_ROW);
+        $this->employment = self::normaliseRows($profile->employment, self::EMP_ROW);
+        $this->idType = (string) $profile->id_document_type;
+        $this->idNumber = (string) $profile->id_document_number;
+        $this->attachments = self::normaliseAttachments($profile->attachments);
+    }
+
+    /** Older rows have fewer columns: give every row the full set so edits compare cleanly. */
+    private static function normaliseRows(?array $rows, array $defaults): array
+    {
+        return array_values(array_map(
+            fn ($row) => array_intersect_key(array_merge($defaults, (array) $row), $defaults),
+            $rows ?? [],
+        ));
+    }
+
+    private static function normaliseAttachments(?array $attachments): array
+    {
+        $out = [];
+        foreach (array_keys(EmployeeProfile::ATTACHMENT_SLOTS) as $slot) {
+            $out[$slot] = array_values($attachments[$slot] ?? []);
+        }
+
+        return $out;
+    }
+
+    private function fileRules(): array
+    {
+        return ['file', 'mimes:'.EmployeeProfile::FILE_MIMES, 'max:'.EmployeeProfile::FILE_MAX_KB];
+    }
+
+    private const FILE_MESSAGES = [
+        'mimes' => 'Upload a PDF, Word document or JPG/PNG image.',
+        'max' => 'The file must be 10 MB or smaller.',
+    ];
+
+    /** Store an uploaded file under this employee and describe it. */
+    private function storeFile($upload, string $kind = ''): array
+    {
+        return array_filter([
+            'path' => $upload->store('employee-files/'.$this->employee->company_id.'/'.$this->employee->id, 'local'),
+            'name' => $upload->getClientOriginalName(),
+            'kind' => $kind,
+            'uploaded_at' => now()->toDateString(),
+        ], fn ($v) => $v !== '');
+    }
+
+    /** Certificates are stored as soon as they are chosen and kept with the row (saved with the tab). */
+    public function updatedEduFile($value, $key): void
+    {
+        $i = (int) $key;
+        $this->validate(["eduFile.$i" => $this->fileRules()], self::messagesFor("eduFile.$i"));
+        if (isset($this->education[$i], $this->eduFile[$i])) {
+            $this->education[$i]['files'][] = $this->storeFile($this->eduFile[$i], $this->pickKind($this->eduKind[$i] ?? '', EmployeeProfile::EDUCATION_FILE_KINDS));
+        }
+        unset($this->eduFile[$i]);
+    }
+
+    /** Payslips, resignation and recognition letters for a previous job. */
+    public function updatedEmpFile($value, $key): void
+    {
+        $i = (int) $key;
+        $this->validate(["empFile.$i" => $this->fileRules()], self::messagesFor("empFile.$i"));
+        if (isset($this->employment[$i], $this->empFile[$i])) {
+            $this->employment[$i]['files'][] = $this->storeFile($this->empFile[$i], $this->pickKind($this->empKind[$i] ?? '', EmployeeProfile::EMPLOYMENT_FILE_KINDS));
+        }
+        unset($this->empFile[$i]);
+    }
+
+    public function updatedAttachmentFile($value, $key): void
+    {
+        if (! isset(EmployeeProfile::ATTACHMENT_SLOTS[$key])) {
+            unset($this->attachmentFile[$key]);
+
+            return;
+        }
+        $this->validate(["attachmentFile.$key" => $this->fileRules()], self::messagesFor("attachmentFile.$key"));
+        if ($key !== 'additional') {
+            $this->attachments[$key] = []; // one résumé / one proof of address: a new file replaces it
+        }
+        $this->attachments[$key][] = $this->storeFile($this->attachmentFile[$key]);
+        unset($this->attachmentFile[$key]);
+    }
+
+    private function pickKind(string $kind, array $allowed): string
+    {
+        return in_array($kind, $allowed, true) ? $kind : $allowed[0];
+    }
+
+    private static function messagesFor(string $field): array
+    {
+        return collect(self::FILE_MESSAGES)->mapWithKeys(fn ($m, $rule) => ["$field.$rule" => $m])->all();
+    }
+
+    /** Take a file off a row or a document slot (the saved record changes when the tab is saved). */
+    public function removeFile(string $list, string $index, int $file): void
+    {
+        match ($list) {
+            'education' => array_splice($this->education[(int) $index]['files'], $file, 1),
+            'employment' => array_splice($this->employment[(int) $index]['files'], $file, 1),
+            'attachments' => isset($this->attachments[$index]) ? array_splice($this->attachments[$index], $file, 1) : null,
+            default => null,
+        };
     }
 
     private function profile(): EmployeeProfile
@@ -102,6 +232,9 @@ class ProfileEdit extends Component
                 }
                 if ($type === 'url') {
                     $r[] = 'url';
+                }
+                if (in_array($key, ['full_legal_name', 'preferred_name', 'emergency_name'], true)) {
+                    $r[] = new \App\Rules\PersonName;
                 }
                 if ($requireFields && $required) {
                     $r[0] = 'required';
@@ -127,31 +260,34 @@ class ProfileEdit extends Component
 
     public function setTab(string $tab): void
     {
-        if (in_array($tab, ['personal', 'education', 'employment', 'documents'], true)) {
+        if (in_array($tab, self::TABS, true)) {
+            $this->resetErrorBag();
             $this->tab = $tab;
         }
     }
 
     public function addEducation(): void
     {
-        $this->education[] = ['institution' => '', 'degree' => '', 'field' => '', 'start_year' => '', 'end_year' => ''];
+        $this->education[] = self::EDU_ROW;
     }
 
     public function addEmployment(): void
     {
-        $this->employment[] = ['company' => '', 'title' => '', 'start_date' => '', 'end_date' => '', 'description' => ''];
+        $this->employment[] = self::EMP_ROW;
     }
 
     public function removeEducation(int $i): void
     {
         unset($this->education[$i]);
         $this->education = array_values($this->education);
+        $this->reset('eduFile', 'eduKind');
     }
 
     public function removeEmployment(int $i): void
     {
         unset($this->employment[$i]);
         $this->employment = array_values($this->employment);
+        $this->reset('empFile', 'empKind');
     }
 
     public function saveDraft(): void
@@ -169,6 +305,9 @@ class ProfileEdit extends Component
 
     private function persist(bool $strict, bool $advance): void
     {
+        if (! in_array($this->tab, self::FORM_TABS, true)) {
+            return;
+        }
         $profile = $this->profile();
         $submitted = (bool) $profile->submitted_at;
 
@@ -232,18 +371,32 @@ class ProfileEdit extends Component
         $this->validate([
             'education.*.institution' => [$strict ? 'required' : 'nullable', 'string', 'max:150'],
             'education.*.degree' => [$strict ? 'required' : 'nullable', 'string', 'max:150'],
-            'education.*.field' => ['nullable', 'string', 'max:150'],
-            'education.*.start_year' => ['nullable', 'digits:4'],
-            'education.*.end_year' => ['nullable', 'digits:4'],
+            'education.*.field' => [$strict ? 'required' : 'nullable', 'string', 'max:150'],
+            'education.*.start_year' => [$strict ? 'required' : 'nullable', 'digits:4'],
+            'education.*.end_year' => [$strict ? 'required' : 'nullable', 'digits:4', function ($attribute, $value, $fail) {
+                $start = $this->education[(int) explode('.', $attribute)[1]]['start_year'] ?? '';
+                if (ctype_digit((string) $start) && ctype_digit((string) $value) && (int) $value < (int) $start) {
+                    $fail('The completion year cannot be before the start year.');
+                }
+            }],
+            'education.*.location' => [$strict ? 'required' : 'nullable', 'string', 'max:150'],
+            'education.*.grade' => [$strict ? 'required' : 'nullable', 'string', 'max:50'],
+            'education.*.activities' => [$strict ? 'required' : 'nullable', 'string', 'max:1000'],
+        ], [
+        ], [
+            'education.*.institution' => 'institution', 'education.*.degree' => 'qualification',
+            'education.*.start_year' => 'start year', 'education.*.end_year' => 'completion year', 'education.*.field' => 'field of study',
+            'education.*.location' => 'institution location', 'education.*.grade' => 'grade or result', 'education.*.activities' => 'activities or achievements',
         ]);
-        $rows = array_values($this->education);
+        $rows = self::normaliseRows($this->education, self::EDU_ROW);
+        $saved = self::normaliseRows($profile->education, self::EDU_ROW);
         if ($profile->submitted_at) {
             $this->queueRequest([[
                 'key' => 'education', 'label' => 'Education',
-                'current' => $this->summarise($profile->education, 'institution', 'degree'),
+                'current' => $this->summarise($saved, 'institution', 'degree'),
                 'requested' => $this->summarise($rows, 'institution', 'degree'),
                 'payload' => $rows, 'decision' => 'pending',
-            ]], $rows == $profile->education);
+            ]], $rows == $saved);
 
             return;
         }
@@ -263,15 +416,24 @@ class ProfileEdit extends Component
             'employment.*.start_date' => ['nullable', 'date'],
             'employment.*.end_date' => ['nullable', 'date', 'after_or_equal:employment.*.start_date'],
             'employment.*.description' => ['nullable', 'string', 'max:1000'],
+            'employment.*.employment_type' => ['nullable', 'string', 'max:50'],
+            'employment.*.country' => ['nullable', 'string', 'max:100'],
+            'employment.*.city' => ['nullable', 'string', 'max:100'],
+            'employment.*.industry' => ['nullable', 'string', 'max:100'],
+        ], [
+            'employment.*.end_date.after_or_equal' => 'The end date cannot be before the start date.',
+        ], [
+            'employment.*.company' => 'employer', 'employment.*.title' => 'position',
         ]);
-        $rows = array_values($this->employment);
+        $rows = self::normaliseRows($this->employment, self::EMP_ROW);
+        $saved = self::normaliseRows($profile->employment, self::EMP_ROW);
         if ($profile->submitted_at) {
             $this->queueRequest([[
                 'key' => 'employment', 'label' => 'Employment History',
-                'current' => $this->summarise($profile->employment, 'title', 'company'),
+                'current' => $this->summarise($saved, 'title', 'company'),
                 'requested' => $this->summarise($rows, 'title', 'company'),
                 'payload' => $rows, 'decision' => 'pending',
-            ]], $rows == $profile->employment);
+            ]], $rows == $saved);
 
             return;
         }
@@ -285,20 +447,43 @@ class ProfileEdit extends Component
 
     private function saveDocument(EmployeeProfile $profile, bool $strict): void
     {
-        $this->validate(['idDocument' => ['nullable', 'file', 'mimes:pdf,png,jpg,jpeg', 'max:10240']]);
+        $this->idNumber = strtoupper(trim($this->idNumber));
+        $this->validate([
+            'idType' => [$strict ? 'required' : 'nullable', \Illuminate\Validation\Rule::in(array_keys(EmployeeProfile::ID_TYPES))],
+            'idNumber' => [$strict ? 'required' : 'nullable', 'string', 'max:50', 'regex:/^[A-Z0-9\- ]+$/'],
+            'idDocument' => [$strict && ! $profile->submitted_at && ! $profile->id_document_path ? 'required' : 'nullable', 'file', 'mimes:pdf,png,jpg,jpeg', 'max:10240'],
+        ], [
+            'idDocument.required' => 'Upload a copy of your NID or passport to continue.',
+            'idNumber.regex' => 'The ID number may only contain letters, numbers, spaces and hyphens.',
+            'idType.required' => 'Choose whether this is an NID or a passport.',
+        ], ['idType' => 'ID document type', 'idNumber' => 'NID / passport number', 'idDocument' => 'NID / passport file']);
+
+        $attachments = self::normaliseAttachments($this->attachments);
 
         if ($profile->submitted_at) {
-            if (! $this->idDocument) {
-                throw ValidationException::withMessages(['idDocument' => 'Choose the new file to upload.']);
+            $changes = [];
+            $typeOrNumber = $this->idType !== (string) $profile->id_document_type || $this->idNumber !== (string) $profile->id_document_number;
+            if ($this->idDocument || $typeOrNumber) {
+                $payload = ['type' => $this->idType, 'number' => $this->idNumber];
+                if ($this->idDocument) {
+                    $payload += ['path' => $this->idDocument->store('id-documents/'.$this->employee->company_id, 'local'), 'name' => $this->idDocument->getClientOriginalName()];
+                }
+                $changes[] = [
+                    'key' => 'id_document', 'label' => 'Documents / NID or passport',
+                    'current' => trim(($profile->id_document_type ?: '').' '.($profile->id_document_number ?: '').' '.($profile->id_document_name ? '· '.$profile->id_document_name : '')) ?: 'None',
+                    'requested' => trim($this->idType.' '.$this->idNumber.' '.($this->idDocument ? '· '.$payload['name'] : '')),
+                    'payload' => $payload, 'decision' => 'pending',
+                ];
             }
-            $this->validate(['reason' => ['required', 'string', 'max:500']]);
-            $path = $this->idDocument->store('id-documents/'.$this->employee->company_id, 'local');
-            $name = $this->idDocument->getClientOriginalName();
-            $this->queueRequest([[
-                'key' => 'id_document', 'label' => 'Documents / ID document',
-                'current' => $profile->id_document_name ?: 'None', 'requested' => $name,
-                'payload' => ['path' => $path, 'name' => $name], 'decision' => 'pending',
-            ]], false);
+            if ($attachments != self::normaliseAttachments($profile->attachments)) {
+                $changes[] = [
+                    'key' => 'attachments', 'label' => 'Documents / Résumé, proof of address and other files',
+                    'current' => $this->summariseAttachments($profile->attachments),
+                    'requested' => $this->summariseAttachments($attachments),
+                    'payload' => $attachments, 'decision' => 'pending',
+                ];
+            }
+            $this->queueRequest($changes, $changes === []);
             $this->reset('idDocument');
 
             return;
@@ -310,9 +495,12 @@ class ProfileEdit extends Component
             $profile->id_document_name = $this->idDocument->getClientOriginalName();
             $this->reset('idDocument');
         }
+        $profile->id_document_type = $this->idType ?: null;
+        $profile->id_document_number = $this->idNumber ?: null;
+        $profile->attachments = $attachments;
         if ($strict) {
             if (! $profile->id_document_path) {
-                throw ValidationException::withMessages(['idDocument' => 'Upload your ID document to continue.']);
+                throw ValidationException::withMessages(['idDocument' => 'Upload a copy of your NID or passport to continue.']);
             }
             $profile->markSaved('documents');
         }
@@ -320,10 +508,27 @@ class ProfileEdit extends Component
         session()->flash('status', 'Documents saved.');
     }
 
+    private function summariseAttachments(?array $attachments): string
+    {
+        $parts = [];
+        foreach (EmployeeProfile::ATTACHMENT_SLOTS as $slot => $label) {
+            $names = array_column($attachments[$slot] ?? [], 'name');
+            if ($names) {
+                $parts[] = $label.': '.implode(', ', $names);
+            }
+        }
+
+        return $parts ? implode('; ', $parts) : 'None';
+    }
     /** @param array<int, array<string, mixed>> $rows */
     private function summarise(?array $rows, string $a, string $b): string
     {
-        $parts = array_map(fn ($r) => trim(($r[$a] ?? '').' · '.($r[$b] ?? ''), ' ·'), $rows ?? []);
+        $parts = array_map(function ($r) use ($a, $b) {
+            $text = trim(($r[$a] ?? '').' · '.($r[$b] ?? ''), ' ·');
+            $files = count($r['files'] ?? []);
+
+            return $files ? $text.' ('.$files.' '.($files === 1 ? 'file' : 'files').')' : $text;
+        }, $rows ?? []);
 
         return $parts === [] ? 'None' : implode('; ', $parts);
     }
@@ -373,8 +578,7 @@ class ProfileEdit extends Component
             'profile' => $profile,
             'sections' => config('profile.sections'),
             'submitted' => (bool) $profile->submitted_at,
-            'steps' => $this->employee->onboardingSteps(),
-            'percent' => $this->employee->onboardingPercent(),
-        ]);
+            'formTab' => in_array($this->tab, self::FORM_TABS, true),
+        ] + $this->profilePageData($this->employee));
     }
 }

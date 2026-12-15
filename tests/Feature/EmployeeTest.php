@@ -159,3 +159,63 @@ test('a draft can be deleted', function () {
     Livewire::test(EmployeeForm::class)->call('deleteDraft', $draft->id);
     expect(\App\Models\EmployeeDraft::count())->toBe(0);
 });
+
+test('a work email already used by another employee is refused, whatever its case', function () {
+    [$company, $dept, $pos] = companyWithStructure();
+    test()->actingAs(makeUser($company, ['employees.manage']));
+    Livewire::test(EmployeeForm::class)->set(validEmployee($dept, $pos))->call('save')->assertHasNoErrors();
+
+    $dup = ['workEmail' => '  SARA@Example.com '] + validEmployee($dept, $pos);
+    Livewire::test(EmployeeForm::class)->set($dup)->call('save')->assertHasErrors('workEmail')->assertSee('already belongs to Sara Khan');
+    // Checked as soon as the field is left, too.
+    Livewire::test(EmployeeForm::class)->set('workEmail', 'sara@example.com')->assertHasErrors('workEmail');
+    expect(Employee::count())->toBe(1);
+});
+
+test('employee names may not contain numbers or symbols', function () {
+    [$company, $dept, $pos] = companyWithStructure();
+    test()->actingAs(makeUser($company, ['employees.manage']));
+
+    foreach (['Sara2', 'Sara@', 'S#ra', '123'] as $bad) {
+        Livewire::test(EmployeeForm::class)->set(['firstName' => $bad] + validEmployee($dept, $pos))->call('save')->assertHasErrors('firstName');
+    }
+    Livewire::test(EmployeeForm::class)->set(['lastName' => 'Khan_1'] + validEmployee($dept, $pos))->call('save')->assertHasErrors('lastName');
+    Livewire::test(EmployeeForm::class)->set(['firstName' => "Anne-Marie", 'lastName' => "O'Brien"] + validEmployee($dept, $pos))->call('save')->assertHasNoErrors();
+});
+
+test('directory filters by on-site, remote, hybrid and on leave', function () {
+    [$company, $dept, $pos] = companyWithStructure();
+    foreach ([['Ona', 'Office', 'active'], ['Remy', 'Remote', 'active'], ['Hyde', 'Hybrid', 'active'], ['Lena', 'Office', 'on_leave']] as $i => [$name, $arr, $status]) {
+        Employee::withoutGlobalScopes()->create([
+            'company_id' => $company->id, 'employee_code' => 'EMP-00'.($i + 1), 'display_name' => $name, 'work_email' => "$name@x.com",
+            'department_id' => $dept->id, 'position_id' => $pos->id, 'join_date' => '2025-01-01', 'work_country' => 'India',
+            'office_city' => 'X', 'employment_type' => 'Permanent', 'work_arrangement' => $arr, 'status' => $status,
+        ]);
+    }
+    test()->actingAs(makeUser($company, ['employees.view']));
+
+    $c = Livewire::test(EmployeeDirectory::class);
+    $c->call('setChip', 'remote')->assertSee('Remy')->assertDontSee('Ona')->assertDontSee('Hyde');
+    $c->call('setChip', 'onsite')->assertSee('Ona')->assertSee('Lena')->assertDontSee('Remy');
+    $c->call('setChip', 'on_leave')->assertSee('Lena')->assertDontSee('Ona');
+    $c->call('setChip', 'all')->set('arrangement', 'Hybrid')->assertSee('Hyde')->assertDontSee('Remy');
+});
+
+test('documents ticked while adding an employee are sent to them, and the message says which', function () {
+    Mail::fake();
+    [$company, $dept, $pos] = companyWithStructure();
+    $nda = makeTemplate($company, 'NDA');
+    $handbook = makeTemplate($company, 'Handbook');
+    $archived = makeTemplate($company, 'Old policy');
+    $archived->update(['archived_at' => now()]);
+    test()->actingAs(makeUser($company, ['employees.manage']));
+
+    Livewire::test(EmployeeForm::class)->set(validEmployee($dept, $pos))->set('documentIds', [(string) $archived->id])
+        ->call('save')->assertHasErrors('documentIds.0');
+
+    Livewire::test(EmployeeForm::class)->set(validEmployee($dept, $pos))->set('documentIds', [(string) $nda->id, (string) $handbook->id])
+        ->call('save')->assertHasNoErrors();
+    $employee = Employee::first();
+    expect($employee->documents()->pluck('title')->sort()->values()->all())->toBe(['Handbook', 'NDA'])
+        ->and(session('status'))->toContain('2 documents sent for acknowledgment: Handbook, NDA');
+});

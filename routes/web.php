@@ -105,6 +105,22 @@ Route::middleware('auth')->group(function () {
 
         return Storage::disk('local')->download($profile->id_document_path, $profile->id_document_name);
     })->name('employees.id-document')->whereNumber('employee');
+    // Files on an employee's profile (certificates, payslips, résumé...). Only paths the
+    // profile or one of its change requests points at can be opened, and only by
+    // someone allowed to see that employee.
+    Route::get('/employees/{employee}/files', function (Employee $employee) {
+        abort_unless(auth()->user()->can('view', $employee), 403);
+        $path = (string) request()->query('path');
+        $known = $employee->profile?->files() ?? [];
+        foreach ($employee->changeRequests()->get() as $request) {
+            foreach ($request->changes as $change) {
+                $known += \App\Models\EmployeeProfile::filesIn($change['payload'] ?? null);
+            }
+        }
+        abort_unless(isset($known[$path]) && Storage::disk('local')->exists($path), 404);
+
+        return Storage::disk('local')->response($path, $known[$path]);
+    })->name('employees.file')->whereNumber('employee');
     Route::get('/employees/{employee}/photo', function (Employee $employee) {
         // Anyone signed in to the same company may see a colleague's photo (the directory shows names too).
         abort_unless($employee->photo_path && Storage::disk('local')->exists($employee->photo_path), 404);

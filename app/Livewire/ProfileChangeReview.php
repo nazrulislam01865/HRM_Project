@@ -75,8 +75,16 @@ class ProfileChangeReview extends Component
 
     public function render()
     {
-        return view('livewire.profile-change-review', [
-            'requests' => ProfileChangeRequest::with('employee')->orderByRaw("status = 'pending' desc")->latest()->limit(30)->get(),
-        ]);
+        $requests = ProfileChangeRequest::with('employee')->orderByRaw("status = 'pending' desc")->latest()->limit(30)->get();
+
+        // Each request needs an array to bind its checkboxes to. Without it Livewire treats
+        // selected.<id> as one true/false value, so ticking one box ticks them all.
+        foreach ($requests as $request) {
+            if (! is_array($this->selected[$request->id] ?? null)) {
+                $this->selected[$request->id] = [];
+            }
+        }
+
+        return view('livewire.profile-change-review', ['requests' => $requests]);
     }
 }

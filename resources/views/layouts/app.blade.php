@@ -81,7 +81,10 @@
                 </button>
             </div>
 
-            <nav class="sidebar-scroll flex-1 space-y-1 overflow-y-auto px-3 pb-3" aria-label="Main">
+            {{-- The sidebar is redrawn on every page change; keep the scroll position the user left it at. --}}
+            <nav class="sidebar-scroll flex-1 space-y-1 overflow-y-auto px-3 pb-3" aria-label="Main"
+                 x-init="$nextTick(() => { $el.scrollTop = Number(sessionStorage.getItem('nav:scroll')) || 0 })"
+                 @scroll.debounce.50ms="sessionStorage.setItem('nav:scroll', $el.scrollTop)">
                 @foreach ($groups as $group)
                     @php
                         $items = collect($group['items'])->filter(fn ($i) => $i[2] === '' || $user->can($i[2]));

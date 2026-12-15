@@ -79,7 +79,8 @@ class Employee extends Model
 
     public function documents(): HasMany
     {
-        return $this->hasMany(EmployeeDocument::class);
+        // Only what was actually sent: drafts and revoked assignments are HR-side only.
+        return $this->hasMany(EmployeeDocument::class)->where('status', 'sent');
     }
 
     public function changeRequests(): HasMany

@@ -29,25 +29,12 @@
         @if ($tab === 'personal')
             <section class="card mb-4">
                 <h3 class="mb-3 font-semibold">Profile photo</h3>
-                <div class="flex flex-wrap items-center gap-4">
-                    @if ($photo && method_exists($photo, 'isPreviewable') && $photo->isPreviewable())
-                        <img src="{{ $photo->temporaryUrl() }}" alt="Photo preview" class="h-24 w-24 rounded-full border border-slate-200 object-cover">
-                    @elseif ($employee->photo_path)
-                        <img src="{{ route('employees.photo', $employee) }}?v={{ $employee->updated_at->timestamp }}" alt="Current photo" class="h-24 w-24 rounded-full border border-slate-200 object-cover">
-                    @else
-                        <div class="flex h-24 w-24 items-center justify-center rounded-full bg-slate-200 text-3xl font-bold text-slate-500">{{ strtoupper(substr($employee->display_name, 0, 1)) }}</div>
-                    @endif
-                    <div class="min-w-0 flex-1">
-                        <input type="file" wire:model="photo" accept="image/png,image/jpeg" class="text-sm">
-                        <p class="mt-1 text-xs text-slate-500">{{ \App\Livewire\ProfileEdit::PHOTO_HINT }}</p>
-                        @error('photo') <p class="error">{{ $message }}</p> @enderror
-                        <div wire:loading wire:target="photo" class="mt-1 text-xs text-slate-500">Uploading…</div>
-                        <div class="mt-2 flex gap-2">
-                            <button type="button" wire:click="savePhoto" class="btn" @disabled(! $photo)>Save photo</button>
-                            @if ($employee->photo_path)<button type="button" wire:click="removePhoto" wire:confirm="Remove your photo?" class="btn text-red-600">Remove</button>@endif
-                        </div>
-                    </div>
-                </div>
+                <x-photo-upload wire-model="photo" label="photo"
+                    :current-url="$employee->photo_path ? route('employees.photo', $employee).'?v='.$employee->updated_at->timestamp : null"
+                    :initials="strtoupper(substr($employee->display_name, 0, 1))"
+                    :hint="\App\Livewire\ProfileEdit::PHOTO_HINT"
+                    auto-save-method="savePhoto"
+                    :remove-method="$employee->photo_path ? 'removePhoto' : null" />
             </section>
             @foreach ($sections as $title => $fields)
                 <section class="card mb-4">
@@ -107,9 +94,7 @@
                 @else
                     <p class="mb-2 text-sm text-amber-700">Missing · required</p>
                 @endif
-                <input type="file" wire:model="idDocument" accept=".pdf,.png,.jpg,.jpeg" class="text-sm">
-                <p class="mt-1 text-xs text-slate-500">PDF, PNG or JPEG, up to 10 MB.</p>
-                @error('idDocument') <p class="error">{{ $message }}</p> @enderror
+                <x-file-upload wire-model="idDocument" accept=".pdf,.png,.jpg,.jpeg" hint="PDF, PNG or JPEG, up to 10 MB." />
             </section>
         @endif
 

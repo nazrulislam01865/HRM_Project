@@ -60,14 +60,14 @@
             </section>
 
             <section class="card">
-                <h2 class="mb-3 font-semibold">Documents to sign</h2>
+                <h2 class="mb-3 font-semibold">Documents waiting for you</h2>
                 @forelse ($pendingDocs as $doc)
                     <div class="flex items-center justify-between gap-2 border-b border-slate-100 py-2 text-sm last:border-0">
                         <div class="min-w-0"><p class="truncate font-medium">{{ $doc->title }}</p><p class="text-xs text-slate-500">v{{ $doc->version }} · sent {{ $doc->assigned_at->diffForHumans() }}</p></div>
-                        <a href="{{ route('employees.show', ['employee' => $me, 'tab' => 'hrdocs']) }}" wire:navigate class="btn-primary">Review &amp; sign</a>
+                        <a href="{{ route('my-documents.review', $doc) }}" wire:navigate class="btn-primary whitespace-nowrap">Review &amp; {{ strtolower($doc->verb()) }}</a>
                     </div>
                 @empty
-                    <p class="text-sm text-slate-600">No documents are waiting for your signature.</p>
+                    <p class="text-sm text-slate-600">No documents are waiting for you.</p>
                 @endforelse
                 <p class="mt-3 text-xs"><a href="{{ route('employees.show', ['employee' => $me, 'tab' => 'hrdocs']) }}" wire:navigate class="text-brand underline">All my HR documents</a></p>
             </section>

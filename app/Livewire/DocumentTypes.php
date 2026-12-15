@@ -19,17 +19,21 @@ class DocumentTypes extends Component
 
     public bool $active = true;
 
+    public string $stage = 'onboarding';
+
     public function openModal(?int $id = null): void
     {
         $this->resetErrorBag();
         $this->reset('name', 'editingId');
         $this->active = true;
+        $this->stage = 'onboarding';
 
         if ($id) {
             $category = DocumentCategory::findOrFail($id);
             $this->editingId = $category->id;
             $this->name = $category->name;
             $this->active = $category->is_active;
+            $this->stage = $category->stage;
         }
 
         $this->showModal = true;
@@ -51,7 +55,8 @@ class DocumentTypes extends Component
                 'required', 'string', 'max:100',
                 Rule::unique('document_categories', 'name')->where('company_id', $companyId)->ignore($editing?->id),
             ],
-        ], [], ['name' => 'document type']);
+            'stage' => ['required', Rule::in(array_keys(DocumentCategory::STAGES))],
+        ], [], ['name' => 'category / type']);
 
         $name = trim($this->name);
 
@@ -60,10 +65,10 @@ class DocumentTypes extends Component
             if ($editing->name !== $name) {
                 HrDocument::where('category', $editing->name)->update(['category' => $name]);
             }
-            $editing->update(['name' => $name, 'is_active' => $this->active]);
+            $editing->update(['name' => $name, 'stage' => $this->stage, 'is_active' => $this->active]);
             AuditLog::record('Document type updated', 'DocumentCategory', $name);
         } else {
-            DocumentCategory::create(['name' => $name, 'is_active' => $this->active]);
+            DocumentCategory::create(['name' => $name, 'stage' => $this->stage, 'is_active' => $this->active]);
             AuditLog::record('Document type added', 'DocumentCategory', $name);
         }
 

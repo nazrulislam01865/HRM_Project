@@ -1,5 +1,5 @@
 <div>
-    <x-page-header title="Onboarding Checklist" subtitle="Employee onboarding progress" :crumbs="['Employee Onboarding & Profile', 'Onboarding checklist']" />
+    <x-page-header title="Onboarding Checklist" subtitle="Employee onboarding progress" :crumbs="['Master Data Setup', 'Onboarding & profile', 'Onboarding checklist']" />
     <div class="grid gap-4 md:grid-cols-2">
         @forelse ($employees as $employee)
             @php($steps = $employee->onboardingSteps())

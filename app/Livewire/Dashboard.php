@@ -32,7 +32,7 @@ class Dashboard extends Component
                     $tasks[] = ['label' => $label, 'url' => route($route, ['employee' => $me, 'tab' => $tab])];
                 }
             }
-            $pendingDocs = $me->documents()->whereNull('accepted_at')->latest('assigned_at')->get();
+            $pendingDocs = $me->documents()->whereNull('accepted_at')->whereNull('declined_at')->latest('assigned_at')->get();
         }
 
         return view('livewire.dashboard', [
@@ -45,7 +45,7 @@ class Dashboard extends Component
             'notifications' => $user->notifications()->latest()->limit(5)->get(),
             'employees' => $user->can('employees.view') ? Employee::count() : null,
             'awaitingReview' => $user->can('profile-changes.review') ? ProfileChangeRequest::where('status', 'pending')->count() : null,
-            'unsigned' => $user->can('documents.manage') ? \App\Models\EmployeeDocument::whereNull('accepted_at')->count() : null,
+            'unsigned' => $user->can('documents.manage') ? \App\Models\EmployeeDocument::sent()->whereNull('accepted_at')->count() : null,
         ]);
     }
 }

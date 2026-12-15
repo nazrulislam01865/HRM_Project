@@ -45,9 +45,37 @@ Route::middleware('auth')->group(function () {
     Route::livewire('/', Dashboard::class)->name('dashboard');
     Route::livewire('/approvals', MyApprovals::class)->name('approvals')->middleware('can:profile-changes.review');
     Route::livewire('/notifications', Notifications::class)->name('notifications');
+    // Review opens what the notification is about and only then counts it as read.
+    Route::get('/notifications/{id}/open', function (string $id) {
+        $notification = auth()->user()->notifications()->findOrFail($id);
+        $data = $notification->data;
+        $url = ($data['subject_type'] ?? null) === 'document' && ($doc = EmployeeDocument::find($data['subject_id'] ?? 0))
+            ? route('my-documents.review', $doc)
+            : ($data['action_url'] ?? route('notifications'));
+        // Things that need an action (sign, approve, answer) stay unread until that is done (NotificationSync).
+        if (! in_array($data['subject_type'] ?? null, ['document', 'profile_change'], true) && ! ($data['declined'] ?? false)) {
+            $notification->markAsRead();
+        }
+
+        return redirect(\App\Support\BackLink::tag($url, 'notifications'));
+    })->name('notifications.open');
     Route::livewire('/account', AccountSecurity::class)->name('account');
     Route::livewire('/my-profile', MyProfile::class)->name('my-profile');
-    Route::livewire('/documents', DocumentLibrary::class)->name('documents')->middleware('can:documents.manage');
+    Route::livewire('/my-documents/{employeeDocument}', \App\Livewire\DocumentReview::class)->name('my-documents.review')->whereNumber('employeeDocument');
+    Route::get('/employee-documents/{employeeDocument}/signature', function (EmployeeDocument $employeeDocument) {
+        abort_unless(auth()->user()->can('view', $employeeDocument->employee) || auth()->user()->can('documents.manage'), 403);
+        abort_unless($employeeDocument->signature_path && Storage::disk('local')->exists($employeeDocument->signature_path), 404);
+
+        return Storage::disk('local')->response($employeeDocument->signature_path);
+    })->name('employee-documents.signature')->whereNumber('employeeDocument');
+    Route::middleware('can:documents.manage')->group(function () {
+        Route::livewire('/documents', DocumentLibrary::class)->name('documents');
+        Route::livewire('/documents/templates/create', \App\Livewire\DocumentTemplateBuilder::class)->name('documents.create');
+        Route::livewire('/documents/templates/{hrDocument}/edit', \App\Livewire\DocumentTemplateBuilder::class)->name('documents.edit')->whereNumber('hrDocument');
+        Route::livewire('/documents/assign', \App\Livewire\DocumentAssign::class)->name('documents.assign');
+        Route::livewire('/documents/tracking', \App\Livewire\DocumentTracking::class)->name('documents.tracking');
+        Route::livewire('/documents/assignments/{employeeDocument}/respond', \App\Livewire\DocumentRespond::class)->name('documents.respond')->whereNumber('employeeDocument');
+    });
     Route::get('/employee-documents/{employeeDocument}/file', function (EmployeeDocument $employeeDocument) {
         abort_unless(auth()->user()->can('view', $employeeDocument->employee), 403);
         abort_unless($employeeDocument->file_path && Storage::disk('local')->exists($employeeDocument->file_path), 404);

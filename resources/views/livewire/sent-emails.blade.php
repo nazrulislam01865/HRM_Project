@@ -22,7 +22,8 @@
                     </tr>
                     @if ($openId === $mail->id)
                         <tr wire:key="mail-body-{{ $mail->id }}"><td colspan="5" class="bg-slate-50 p-4">
-                            <iframe srcdoc="{{ $mail->html }}" sandbox="" class="h-96 w-full rounded-md border border-slate-300 bg-white" title="Email preview"></iframe>
+                            {{-- Scripts stay blocked, but links (e.g. "Sign in") open in a new tab as they would from a mail app. --}}
+                            <iframe srcdoc="{{ '<base target="_blank">'.$mail->html }}" sandbox="allow-popups allow-popups-to-escape-sandbox"class="h-96 w-full rounded-md border border-slate-300 bg-white" title="Email preview"></iframe>
                         </td></tr>
                     @endif
                 @empty

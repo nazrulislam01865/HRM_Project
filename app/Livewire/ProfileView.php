@@ -16,68 +16,57 @@ class ProfileView extends Component
     {
         abort_unless(auth()->user()->can('view', $employee), 403);
         $this->employee = $employee;
-        if (! in_array($this->tab, ['personal', 'education', 'employment', 'documents', 'hrdocs', 'history'], true)) {
+        if (! in_array($this->tab, ['personal', 'education', 'employment', 'hrdocs', 'history'], true)) {
             $this->tab = 'personal';
         }
     }
 
     public function setTab(string $tab): void
     {
-        if (in_array($tab, ['personal', 'education', 'employment', 'documents', 'hrdocs', 'history'], true)) {
+        if (in_array($tab, ['personal', 'education', 'employment', 'hrdocs', 'history'], true)) {
             $this->tab = $tab;
         }
     }
 
-    public ?int $openDocId = null;
+    /** HR Documents tab filter: all | action | signed | onboarding | career */
+    #[\Livewire\Attributes\Url(except: '')]
+    public string $from = '';
 
-    public string $signature = '';
-
-    public bool $confirmRead = false;
-
-    public function openDocument(int $id): void
-    {
-        $this->openDocId = $this->employee->documents()->findOrFail($id)->id;
-        $this->reset('signature', 'confirmRead');
-        $this->resetValidation();
-    }
-
-    public function accept(): void
-    {
-        abort_unless(auth()->user()->can('update', $this->employee), 403);
-
-        $doc = $this->employee->documents()->findOrFail($this->openDocId);
-        abort_if($doc->accepted_at, 422, 'This document is already accepted.');
-
-        $names = array_filter([
-            $this->employee->display_name,
-            $this->employee->profile?->data['full_legal_name'] ?? null,
-        ]);
-        $this->validate([
-            'confirmRead' => ['accepted'],
-            'signature' => ['required', 'string', function ($attr, $value, $fail) use ($names) {
-                if (! in_array(mb_strtolower(trim($value)), array_map('mb_strtolower', $names), true)) {
-                    $fail('Type your name exactly as it appears on your profile.');
-                }
-            }],
-        ], ['confirmRead.accepted' => 'Confirm that you have read the document.']);
-
-        $doc->update(['accepted_at' => now(), 'signature_name' => trim($this->signature)]);
-        \App\Models\AuditLog::record('Document accepted', 'Employee', $this->employee->employee_code.' '.$this->employee->display_name, ['document' => $doc->title.' v'.$doc->version]);
-        $this->reset('openDocId', 'signature', 'confirmRead');
-        session()->flash('status', 'Document accepted.');
-    }
-
+    #[\Livewire\Attributes\Url(as: 'docs', except: 'all')]
+    public string $docFilter = 'all';
     public function render()
     {
         $this->employee->load(['department', 'position', 'profile']);
 
+        // Signing is on the Review & Sign screen; this tab lists them (newest first, anything waiting on top).
+        $all = $this->employee->documents()->with('template')->orderByDesc('assigned_at')->get()
+            ->sortBy(fn ($d) => $d->needsAction() ? 0 : 1)->values();
+        $stages = $all->map->stage()->unique();
+        $filters = ['all' => 'All', 'action' => 'Action Required', 'signed' => 'Signed'];
+        if ($stages->count() > 1) {
+            $filters += collect(\App\Models\DocumentCategory::STAGES)->only($stages->all())->all();
+        }
+        $match = fn ($d, $key) => match ($key) {
+            'action' => $d->needsAction(),
+            'signed' => $d->state() === 'completed',
+            'onboarding', 'career' => $d->stage() === $key,
+            default => true,
+        };
+        if (! isset($filters[$this->docFilter])) {
+            $this->docFilter = 'all';
+        }
+
         return view('livewire.profile-view', [
+            'back' => \App\Support\BackLink::for($this->from, ['employee' => $this->employee->id]),
+            'documents' => $all->filter(fn ($d) => $match($d, $this->docFilter))->values(),
+            'docFilters' => $filters,
+            'docCounts' => collect($filters)->map(fn ($label, $key) => $all->filter(fn ($d) => $match($d, $key))->count())->all(),
+            'hasCareer' => $stages->contains('career'),
             'profile' => $this->employee->profile,
             'sections' => config('profile.sections'),
             'steps' => $this->employee->onboardingSteps(),
             'percent' => $this->employee->onboardingPercent(),
             'requests' => $this->employee->changeRequests()->latest()->get(),
-            'documents' => $this->employee->documents()->orderBy('assigned_at')->get(),
             'isOwner' => auth()->user()->can('update', $this->employee),
         ]);
     }

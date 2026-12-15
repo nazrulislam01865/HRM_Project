@@ -127,7 +127,7 @@ test('rejecting a change leaves the profile untouched', function () use ($person
         'changes' => [['key' => 'present_city', 'label' => 'City', 'current' => 'C', 'requested' => 'Z', 'decision' => 'pending']]]);
     test()->actingAs(makeUser($company, ['profile-changes.review']));
 
-    Livewire::test(ProfileChangeReview::class)->set('selected', [$request->id => ['present_city']])->call('decide', $request->id, 'rejected');
+    Livewire::test(ProfileChangeReview::class)->set('selected', [$request->id => ['present_city']])->set('comment.'.$request->id, 'Please redo.')->call('decide', $request->id, 'rejected');
 
     expect($employee->fresh()->profile->data['present_city'])->toBe('C')->and($request->fresh()->status)->toBe('rejected');
 });

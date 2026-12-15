@@ -1,149 +1,132 @@
 <div>
-    <x-page-header title="Document Library" subtitle="Create, version and assign company document templates, agreements and policies." :crumbs="['Employee Onboarding & Profile', 'HR Document Library']" />
+    <x-page-header title="Document Library" subtitle="Create, manage, and version company document templates, agreements, and policies." :crumbs="['Employee Onboarding & Profile', 'HR Document Library']">
+        <a href="{{ route('documents.create') }}" wire:navigate class="btn-primary">
+            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
+            Create Template
+        </a>
+        <a href="{{ route('documents.assign') }}" wire:navigate class="btn">Assign Document</a>
+        <a href="{{ route('documents.tracking') }}" wire:navigate class="btn">Assignments &amp; Tracking</a>
+    </x-page-header>
 
     @if (session('status'))
         <div class="mb-4 rounded-md border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-800">{{ session('status') }}</div>
     @endif
 
-    <div class="grid gap-6 lg:grid-cols-3">
-        <div class="space-y-6 lg:col-span-2">
-            <section class="card overflow-x-auto p-0">
-                <div class="flex items-center justify-between px-4 py-3">
-                    <h2 class="font-semibold">Document Templates</h2>
-                    <label class="flex items-center gap-2 text-sm"><input type="checkbox" wire:model.live="showArchived"> Show archived</label>
-                </div>
-                <table class="min-w-full divide-y divide-slate-200">
-                    <thead class="bg-slate-50"><tr><th class="th">Template</th><th class="th">Actions</th></tr></thead>
-                    <tbody class="divide-y divide-slate-100">
-                        @forelse ($documents as $doc)
-                            <tr wire:key="doc-{{ $doc->id }}">
-                                <td class="td">
-                                    <p class="font-medium">{{ $doc->title }} @if ($doc->archived_at)<span class="badge bg-slate-100 text-slate-600">Archived</span>@endif</p>
-                                    <p class="text-xs text-slate-500">{{ $doc->category }} · v{{ $doc->version }} · {{ $doc->source === 'text' ? 'Text Template' : 'File Upload' }} · Modified {{ $doc->updated_at->format('j M Y') }}{{ $doc->updater ? ' by '.$doc->updater->name : '' }}</p>
-                                </td>
-                                <td class="td"><div class="flex flex-wrap gap-2">
-                                    <button wire:click="edit({{ $doc->id }})" class="btn">Edit</button>
-                                    <button wire:click="downloadTemplate({{ $doc->id }})" class="btn">Download</button>
-                                    @unless ($doc->archived_at)<button wire:click="startAssign({{ $doc->id }})" class="btn">Assign</button>@endunless
-                                    <button wire:click="toggleArchive({{ $doc->id }})" class="btn">{{ $doc->archived_at ? 'Restore' : 'Archive' }}</button>
-                                </div></td>
-                            </tr>
-                        @empty
-                            <tr><td colspan="2" class="td py-6 text-center text-slate-500">No templates yet.</td></tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </section>
+    <div class="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div class="stat"><p class="stat-label">Total Templates</p><p class="stat-value">{{ $stats['total'] }} {{ Str::plural('Template', $stats['total']) }}</p><p class="stat-hint">Available in library</p></div>
+        <div class="stat"><p class="stat-label">Used in Workflows</p><p class="stat-value">{{ $stats['used'] }} Active</p><p class="stat-hint">Assigned to employees</p></div>
+        <div class="stat"><p class="stat-label">Policy Documents</p><p class="stat-value">{{ $stats['policies'] }} Active</p><p class="stat-hint">Published policies</p></div>
+        <div class="stat"><p class="stat-label">Drafts / Under Review</p><p class="stat-value">{{ $stats['drafts'] }} {{ Str::plural('Template', $stats['drafts']) }}</p><p class="stat-hint">Not yet published</p></div>
+    </div>
 
-            @if ($assigningId && $assigning)
-                <section class="card" id="assign-panel">
-                    <h2 class="mb-1 font-semibold">Assign “{{ $assigning->title }}”</h2>
-                    @if ($step === 'select')
-                        <p class="mb-2 text-sm text-slate-600">Step 1 of 2 — choose who receives it. You'll preview and edit the document next.</p>
-                        <div class="max-h-64 space-y-1 overflow-y-auto">
-                            @foreach ($employees as $employee)
-                                <label class="flex items-center gap-2 text-sm"><input type="checkbox" wire:model="employeeIds" value="{{ $employee->id }}"> {{ $employee->display_name }} ({{ $employee->employee_code }})</label>
-                            @endforeach
-                        </div>
-                        @error('employeeIds') <p class="error">{{ $message }}</p> @enderror
-                        <div class="mt-3 flex gap-2"><button wire:click="preview" class="btn-primary">Preview document</button><button wire:click="cancelAssign" class="btn">Cancel</button></div>
-                    @else
-                        <p class="mb-3 text-sm text-slate-600">Step 2 of 2 — check the document, fill the placeholders, then assign. The employee gets an email with a PDF copy and sees it in their profile.</p>
-                        @if (count($previewEmployees) > 1)
-                            <div class="mb-3"><label class="label">Previewing for</label>
-                                <select wire:model.live="previewEmployeeId" class="input">@foreach ($previewEmployees as $e)<option value="{{ $e->id }}">{{ $e->display_name }} ({{ $e->employee_code }})</option>@endforeach</select>
-                                <p class="mt-1 text-xs text-slate-500">Each person's own details fill in automatically. Values you change here are applied to everyone selected.</p>
-                            </div>
-                        @endif
-                        <div class="grid gap-4 md:grid-cols-5">
-                            @if ($assigning->source === 'text')
-                                <div class="md:col-span-2">
-                                    <div class="mb-1 flex items-center justify-between">
-                                        <h3 class="text-sm font-semibold">Edit the document text</h3>
-                                        <button type="button" wire:click="resetDraft" class="text-xs text-[var(--brand)] underline">Reset to template</button>
-                                    </div>
-                                    <textarea wire:model.live.debounce.500ms="draft" rows="10" class="input font-mono text-xs"></textarea>
-                                    @error('draft') <p class="error">{{ $message }}</p> @enderror
-                                    <p class="mb-3 mt-1 text-xs text-slate-500">Changes here apply to this assignment only — the library template stays as it is. Tags like <code>&#123;&#123;position&#125;&#125;</code> are filled in below.</p>
-
-                                    <h3 class="mb-2 text-sm font-semibold">Placeholders <span class="font-normal text-slate-500">(editable)</span></h3>
-                                    @forelse ($values as $key => $val)
-                                        <div class="mb-2"><label class="label">{{ \App\Services\DocumentService::KNOWN[$key] ?? \Illuminate\Support\Str::headline($key) }}</label><input wire:model.live.debounce.400ms="values.{{ $key }}" class="input"></div>
-                                    @empty
-                                        <p class="text-sm text-slate-500">No placeholders in this text. Type a tag such as <code>&#123;&#123;employee_name&#125;&#125;</code> above to add an editable field.</p>
-                                    @endforelse
-                                </div>
-                                <div class="md:col-span-3">
-                                    <h3 class="mb-2 text-sm font-semibold">Document preview</h3>
-                                    <div class="max-h-[28rem] overflow-y-auto rounded-md border border-slate-300 bg-white p-6 text-sm leading-relaxed shadow-inner">
-                                        <p class="doc-head">{{ auth()->user()->company?->name }}</p>
-                                        <h4 class="mb-2 text-lg font-bold">{{ $assigning->title }}</h4>
-                                        <div>{{ $previewHtml }}</div>
-                                        <p class="mt-6 border-t pt-2 text-xs text-slate-500">Employee signature: ____________________</p>
-                                    </div>
-                                    <p class="mt-1 text-xs text-slate-500"><mark class="rounded bg-amber-200 px-0.5">[Highlighted]</mark> placeholders are still empty and will print as a blank line.</p>
-                                </div>
-                            @else
-                                <div class="md:col-span-5">
-                                    <p class="mb-2 text-sm text-slate-600">Uploaded file: <strong>{{ $assigning->file_name }}</strong>. Uploaded files are sent exactly as they are.</p>
-                                    @if (str_ends_with(strtolower((string) $assigning->file_name), '.pdf'))
-                                        <iframe src="{{ route('documents.template-file', $assigning) }}" class="h-[28rem] w-full rounded-md border border-slate-300" title="Document preview"></iframe>
-                                    @else
-                                        <p class="rounded-md border border-dashed p-4 text-sm text-slate-500">A preview isn't available for DOCX files. Use Download to open it.</p>
-                                    @endif
-                                </div>
-                            @endif
-                        </div>
-                        <div class="mt-4 flex flex-wrap gap-2">
-                            <button wire:click="assign" wire:loading.attr="disabled" class="btn-primary">Assign &amp; email {{ count($employeeIds) }} {{ count($employeeIds) === 1 ? 'employee' : 'employees' }}</button>
-                            <button wire:click="downloadPreview" class="btn">Download PDF</button>
-                            <button wire:click="backToSelect" class="btn">Back</button>
-                            <button wire:click="cancelAssign" class="btn">Cancel</button>
-                        </div>
-                    @endif
-                </section>
-            @endif
-
-            <section class="card overflow-x-auto p-0">
-                <h2 class="px-4 py-3 font-semibold">Assignments &amp; Tracking</h2>
-                <table class="min-w-full divide-y divide-slate-200">
-                    <thead class="bg-slate-50"><tr><th class="th">Employee</th><th class="th">Document</th><th class="th">Status</th><th class="th">Signature</th><th class="th">Actions</th></tr></thead>
-                    <tbody class="divide-y divide-slate-100">
-                        @forelse ($tracking as $row)
-                            <tr>
-                                <td class="td">{{ $row->employee->display_name }}</td>
-                                <td class="td">{{ $row->title }} · v{{ $row->version }}</td>
-                                <td class="td"><span @class(['badge', 'bg-green-100 text-green-700' => $row->accepted_at, 'bg-amber-100 text-amber-700' => ! $row->accepted_at])>{{ $row->accepted_at ? 'Completed' : 'Pending Signature' }}</span></td>
-                                <td class="td">{{ $row->accepted_at ? $row->signature_name.' · '.$row->accepted_at->format('d/m/Y') : '—' }}</td>
-                                <td class="td"><div class="flex gap-2">
-                                    <a href="{{ route('employee-documents.download', $row) }}" class="btn">Download</a>
-                                    @unless ($row->accepted_at)<button wire:click="resend({{ $row->id }})" class="btn">Resend email</button>@endunless
-                                </div></td>
-                            </tr>
-                        @empty
-                            <tr><td colspan="5" class="td py-6 text-center text-slate-500">Nothing assigned yet.</td></tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </section>
+    <section class="card p-0">
+        <div class="flex gap-2 overflow-x-auto border-b border-slate-200 px-4 text-sm" role="tablist">
+            <button type="button" role="tab" wire:click="setTab('all')" @class(['tab whitespace-nowrap', 'tab-active' => $tab === 'all'])>All Templates ({{ $tabTotal }})</button>
+            @foreach ($tabs as $name => $count)
+                <button type="button" role="tab" wire:click="setTab(@js($name))" @class(['tab whitespace-nowrap', 'tab-active' => $tab === $name])>{{ Str::plural($name) }} ({{ $count }})</button>
+            @endforeach
         </div>
 
-        <section class="card h-fit">
-            <h2 class="font-semibold">{{ $editingId ? 'Edit template' : 'Create New Template' }}</h2>
-            <p class="mb-3 text-sm text-slate-600">Draft a new template or upload a file</p>
-            <form wire:submit="save" class="space-y-3">
-                <div><label class="label">Document Title *</label><input wire:model="title" class="input">@error('title')<p class="error">{{ $message }}</p>@enderror</div>
-                <div><label class="label">Category / Type *</label><select wire:model="category" class="input">@foreach ($categories as $c)<option>{{ $c }}</option>@endforeach</select>@error('category')<p class="error">{{ $message }}</p>@enderror</div>
-                <div><label class="label">Version *</label><input wire:model="version" class="input">@error('version')<p class="error">{{ $message }}</p>@enderror</div>
-                <div><label class="label">Document Source *</label><select wire:model.live="source" class="input"><option value="text">Text Template</option><option value="file">PDF / DOCX Upload</option></select></div>
-                @if ($source === 'text')
-                    <div><label class="label">Content / Template Text *</label><textarea wire:model="content" rows="8" class="input"></textarea>@error('content')<p class="error">{{ $message }}</p>@enderror
-                        <p class="mt-1 text-xs text-slate-500">Use placeholders like <code>&#123;&#123;employee_name&#125;&#125;</code>, <code>&#123;&#123;position&#125;&#125;</code>, <code>&#123;&#123;join_date&#125;&#125;</code>, <code>&#123;&#123;department&#125;&#125;</code>, <code>&#123;&#123;company_name&#125;&#125;</code> — filled from the employee, editable at assign time. Any other name (e.g. <code>&#123;&#123;salary&#125;&#125;</code>) becomes a field you type in.</p></div>
+        <div class="flex flex-wrap items-center gap-2 px-4 py-4">
+            <div class="relative min-w-60 flex-1 sm:max-w-sm">
+                <svg class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path stroke-linecap="round" d="M20 20l-3.5-3.5"/></svg>
+                <input type="search" wire:model.live.debounce.300ms="search" class="input pl-9" placeholder="Search template by name, category..." aria-label="Search templates">
+            </div>
+            <select wire:model.live="category" class="input w-auto" aria-label="Category">
+                <option value="">Category: All</option>
+                @foreach ($categories as $c)<option value="{{ $c }}">{{ $c }}</option>@endforeach
+            </select>
+            <select wire:model.live="source" class="input w-auto" aria-label="Source">
+                <option value="">Source: All</option>
+                <option value="text">Text Template</option>
+                <option value="file">File Upload</option>
+            </select>
+            <select wire:model.live="sort" class="input w-auto" aria-label="Sort">
+                <option value="newest">Sort by: Newest</option>
+                <option value="oldest">Sort by: Oldest</option>
+                <option value="name">Sort by: Name</option>
+                <option value="most_used">Sort by: Most used</option>
+            </select>
+            <label class="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" wire:model.live="showArchived"> Show archived</label>
+            <a href="{{ route('documents.create') }}" wire:navigate class="btn ml-auto">
+                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
+                New Template
+            </a>
+        </div>
+
+        <div class="overflow-x-auto px-4">
+            <table class="min-w-full divide-y divide-slate-200 rounded-lg border border-slate-200">
+                <thead class="bg-slate-50"><tr>
+                    <th class="th">Template Name</th><th class="th">Category</th><th class="th">Version</th><th class="th">Source</th>
+                    <th class="th">Last Modified</th><th class="th">Assigned To</th><th class="th">Status</th><th class="th text-right">Actions</th>
+                </tr></thead>
+                <tbody class="divide-y divide-slate-100">
+                    @forelse ($documents as $doc)
+                        <tr wire:key="doc-{{ $doc->id }}" class="hover:bg-slate-50/60">
+                            <td class="td font-semibold text-slate-900">{{ $doc->title }}</td>
+                            <td class="td"><span class="pill bg-blue-50 text-blue-700 ring-blue-200">{{ $doc->category }}</span></td>
+                            <td class="td whitespace-nowrap">v{{ $doc->version }}</td>
+                            <td class="td"><span class="pill bg-slate-50 text-slate-600 ring-slate-200">{{ $doc->source === 'text' ? 'Text Template' : 'File Upload' }}</span></td>
+                            <td class="td whitespace-nowrap">{{ $doc->updated_at->format('j M Y') }}@if ($doc->updater)<span class="block text-xs text-slate-500">by {{ $doc->updater->name }}</span>@endif</td>
+                            <td class="td whitespace-nowrap">{{ $employeeTotal > 0 && $doc->assignments_count >= $employeeTotal ? 'All Staff' : $doc->assignments_count.' '.Str::plural('Employee', $doc->assignments_count) }}</td>
+                            <td class="td">
+                                @php $label = $doc->statusLabel(); @endphp
+                                <span @class(['pill', 'bg-green-50 text-green-700 ring-green-200' => $label === 'Active', 'bg-amber-50 text-amber-700 ring-amber-200' => $label === 'Draft', 'bg-slate-100 text-slate-600 ring-slate-200' => $label === 'Archived'])>{{ $label }}</span>
+                            </td>
+                            <td class="td">
+                                <div class="flex items-center justify-end gap-1">
+                                    <a href="{{ route('documents.edit', $doc) }}" wire:navigate class="btn px-2.5 py-1 text-xs">Edit</a>
+                                    @if ($label === 'Active')
+                                        <a href="{{ route('documents.assign', ['template' => $doc->id]) }}" wire:navigate class="btn px-2.5 py-1 text-xs">Assign</a>
+                                    @endif
+                                    <button type="button" wire:click="view({{ $doc->id }})" class="btn px-2.5 py-1 text-xs">View</button>
+                                    <x-actions-menu :label="'More actions for '.$doc->title">
+                                        <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="download({{ $doc->id }}, 'pdf')">Download PDF</button>
+                                        @if ($doc->source === 'text')
+                                            <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="download({{ $doc->id }}, 'docx')">Download DOCX</button>
+                                        @endif
+                                        <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="duplicate({{ $doc->id }})">Duplicate</button>
+                                        <a href="{{ route('documents.tracking', ['search' => $doc->title]) }}" wire:navigate role="menuitem" tabindex="-1" class="menu-item">View assignments</a>
+                                        <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="toggleArchive({{ $doc->id }})">{{ $doc->archived_at ? 'Restore' : 'Archive' }}</button>
+                                    </x-actions-menu>
+                                </div>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="8" class="td py-10 text-center text-slate-500">
+                            No templates match. <a href="{{ route('documents.create') }}" wire:navigate class="text-brand underline">Create a template</a>
+                        </td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-4 text-sm text-slate-600">
+            <p>Showing {{ $documents->firstItem() ?? 0 }}–{{ $documents->lastItem() ?? 0 }} of {{ $documents->total() }} {{ Str::plural('template', $documents->total()) }}</p>
+            <div>{{ $documents->links() }}</div>
+        </div>
+    </section>
+
+    @if ($viewing)
+        <x-modal :title="$viewing->title" :subtitle="$viewing->category.' · v'.$viewing->version.' · '.$viewing->statusLabel()" close="closeView" size="max-w-3xl">
+            <div class="max-h-[70vh] overflow-y-auto bg-slate-100 p-6">
+                @if ($viewing->source === 'text')
+                    <div class="doc-page min-h-0">
+                        <p class="doc-head">{{ strtoupper(auth()->user()->company?->name ?? '') }} &nbsp;|&nbsp; {{ strtoupper($viewing->title) }}</p>
+                        <div class="doc-body">{{ app(\App\Services\DocumentService::class)->previewHtml((string) $viewing->content, [], $viewing->is_html) }}</div>
+                    </div>
+                @elseif (str_ends_with(strtolower((string) $viewing->file_name), '.pdf'))
+                    <iframe src="{{ route('documents.template-file', $viewing) }}" class="h-[60vh] w-full rounded-md border border-slate-300 bg-white" title="{{ $viewing->title }}"></iframe>
                 @else
-                    <div><label class="label">Upload PDF / DOCX (max 10 MB)</label><input type="file" wire:model="file" accept=".pdf,.docx" class="text-sm">@error('file')<p class="error">{{ $message }}</p>@enderror</div>
+                    <p class="rounded-md border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-600">{{ $viewing->file_name }} — a preview isn't available for DOCX files. Use Download.</p>
                 @endif
-                <div class="flex gap-2"><button class="btn-primary">{{ $editingId ? 'Save template' : 'Create Template' }}</button>@if ($editingId)<button type="button" wire:click="cancel" class="btn">Cancel</button>@endif</div>
-            </form>
-        </section>
-    </div>
+            </div>
+            <div class="flex justify-end gap-2 border-t border-slate-200 px-6 py-4">
+                <button type="button" wire:click="download({{ $viewing->id }}, 'pdf')" class="btn">Download</button>
+                <a href="{{ route('documents.edit', $viewing) }}" wire:navigate class="btn">Edit</a>
+                @if ($viewing->statusLabel() === 'Active')
+                    <a href="{{ route('documents.assign', ['template' => $viewing->id]) }}" wire:navigate class="btn-primary">Assign</a>
+                @endif
+            </div>
+        </x-modal>
+    @endif
 </div>

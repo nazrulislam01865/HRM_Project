@@ -18,7 +18,10 @@
     @php
         $user = auth()->user();
         $company = $user->company;
+        \App\Support\NotificationSync::reconcile($user);
         $unread = $user->unreadNotifications()->count();
+        // Sidebar state lives in plain cookies so the first paint already matches it (no jump on page change).
+        $navCollapsed = ($_COOKIE['nav_collapsed'] ?? '') === '1';
         $myEmployee = \App\Models\Employee::where('user_id', $user->id)->first();
         $icons = [
             'home' => 'M2.25 12l8.954-8.955a1.126 1.126 0 011.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25',
@@ -34,20 +37,25 @@
                 ['My profile', 'my-profile', ''],
                 ['Account and security', 'account', ''],
             ]],
-            ['label' => 'Employee Onboarding & Profile', 'icon' => 'users', 'items' => [
+            ['label' => 'Onboarding & Profile', 'icon' => 'users', 'items' => [
                 ['Employee directory', 'employees', 'employees.view'],
                 ['Add employee', 'employees.create', 'employees.manage'],
                 ['Profile correction requests', 'profile-changes', 'profile-changes.review'],
+                // 'children' renders a sub-menu under the item; extra route names mark it active.
+                ['HR Document Library', 'documents', 'documents.manage', null, 'children' => [
+                    ['Document templates', 'documents'],
+                    ['Create Template', 'documents.create', ['documents.edit']],
+                    ['Assign Document', 'documents.assign'],
+                    ['Tracking', 'documents.tracking'],
+                ]],
             ]],
             ['label' => 'Master Data Setup', 'icon' => 'data', 'items' => [
                 ['Departments & positions', 'master-data', 'master-data.manage'],
                 ['Grades master', 'grades', 'master-data.manage'],
-            ]],
-            ['label' => 'Master Setup: Employee Onboarding', 'icon' => 'users', 'items' => [
-                ['Role, grade & reporting', 'role-assignments', 'employees.manage'],
-                ['Document types', 'document-types', 'master-data.manage'],
-                ['HR Document Library', 'documents', 'documents.manage'],
-                ['Onboarding checklist', 'onboarding', 'employees.manage'],
+                // A 4th value puts the item under a labelled section inside the group.
+                ['Role, grade & reporting', 'role-assignments', 'employees.manage', 'Onboarding & profile'],
+                ['Onboarding checklist', 'onboarding', 'employees.manage', 'Onboarding & profile'],
+                ['Category / Type', 'document-types', 'master-data.manage', 'Document'],
             ]],
             ['label' => 'Reporting & Admin', 'icon' => 'shield', 'items' => [
                 ['Reports', 'reports', 'reports.view'],
@@ -60,10 +68,10 @@
             ]],
         ];
     @endphp
-    <div x-data="{ collapsed: localStorage.getItem('nav:collapsed') === '1', menu: false, drawer: false }" x-init="$watch('collapsed', v => localStorage.setItem('nav:collapsed', v ? '1' : '0'))" class="flex min-h-screen">
+    <div x-data="{ collapsed: {{ $navCollapsed ? 'true' : 'false' }}, menu: false, drawer: false }" x-init="$watch('collapsed', v => document.cookie = 'nav_collapsed=' + (v ? 1 : 0) + ';path=/;max-age=31536000;samesite=lax')" class="flex min-h-screen">
         <div x-show="drawer" x-cloak @click="drawer = false" class="fixed inset-0 z-30 bg-black/40 md:hidden"></div>
-        <aside :class="[collapsed ? 'md:w-[72px]' : 'md:w-72', drawer ? 'translate-x-0' : '-translate-x-full md:translate-x-0']"
-               class="fixed inset-y-0 left-0 z-40 flex h-screen w-72 shrink-0 flex-col bg-brand-dark text-slate-300 shadow-xl transition-transform md:sticky md:top-0 md:transition-all">
+        <aside :class="drawer ? 'translate-x-0' : '-translate-x-full md:translate-x-0'" :data-collapsed="collapsed" @if ($navCollapsed) data-collapsed="true" @endif
+               class="nav-aside fixed inset-y-0 left-0 z-40 flex h-screen w-72 shrink-0 flex-col bg-brand-dark text-slate-300 shadow-xl transition-transform md:sticky md:top-0 md:transition-all">
             <div class="flex items-center justify-between gap-2 px-4 py-4">
                 <a href="{{ route('dashboard') }}" class="flex min-w-0 items-center gap-3 text-white">
                     @if ($company?->logo_path)
@@ -71,10 +79,10 @@
                     @else
                         <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand text-sm font-bold">{{ strtoupper(substr($company?->name ?? 'HR', 0, 2)) }}</span>
                     @endif
-                    <span x-show="!collapsed || drawer" class="truncate text-[15px] font-semibold tracking-tight">{{ $company?->name ?? 'HRMS Workspace' }}</span>
+                    <span data-nav-label class="truncate text-[15px] font-semibold tracking-tight">{{ $company?->name ?? 'HRMS Workspace' }}</span>
                 </a>
                 <button type="button" @click="collapsed = !collapsed" class="hidden h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white md:flex" aria-label="Collapse sidebar">
-                    <svg class="h-4 w-4 transition-transform" :class="collapsed && 'rotate-180'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+                    <svg class="h-4 w-4 transition-transform" @if ($navCollapsed) data-rot @endif :data-rot="collapsed" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
                 </button>
                 <button type="button" @click="drawer = false" class="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white md:hidden" aria-label="Close menu">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -83,27 +91,52 @@
 
             {{-- The sidebar is redrawn on every page change; keep the scroll position the user left it at. --}}
             <nav class="sidebar-scroll flex-1 space-y-1 overflow-y-auto px-3 pb-3" aria-label="Main"
-                 x-init="$nextTick(() => { $el.scrollTop = Number(sessionStorage.getItem('nav:scroll')) || 0 })"
+                 x-init="$el.scrollTop = Number(sessionStorage.getItem('nav:scroll')) || 0"
                  @scroll.debounce.50ms="sessionStorage.setItem('nav:scroll', $el.scrollTop)">
                 @foreach ($groups as $group)
                     @php
                         $items = collect($group['items'])->filter(fn ($i) => $i[2] === '' || $user->can($i[2]));
-                        $current = $items->contains(fn ($i) => request()->routeIs($i[1]));
+                        $routesOf = fn ($i) => collect($i['children'] ?? [])->flatMap(fn ($c) => [$c[1], ...($c[2] ?? [])])->push($i[1])->all();
+                        $current = $items->contains(fn ($i) => request()->routeIs(...$routesOf($i)));
                     @endphp
+                    @php $slug = \Illuminate\Support\Str::slug($group['label']); $open = $current || ($_COOKIE['nav_g_'.$slug] ?? '') === '1'; @endphp
                     @if ($items->isNotEmpty())
                         {{-- Groups stay open or closed as the user left them; the group of the current page is always open. --}}
-                        <div x-data="{ g: {{ $current ? 'true' : "localStorage.getItem('nav:".\Illuminate\Support\Str::slug($group['label'])."') === '1'" }}, key: 'nav:{{ \Illuminate\Support\Str::slug($group['label']) }}' }"
-                             x-init="$watch('g', v => localStorage.setItem(key, v ? '1' : '0')); @if ($current) localStorage.setItem(key, '1') @endif">
+                        <div x-data="{ g: {{ $open ? 'true' : 'false' }} }"
+                             x-init="$watch('g', v => document.cookie = 'nav_g_{{ $slug }}=' + (v ? 1 : 0) + ';path=/;max-age=31536000;samesite=lax')">
                             <button type="button" @click="collapsed && !drawer ? (collapsed = false, g = true) : g = !g"
                                     class="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[13px] font-medium transition hover:bg-white/10 hover:text-white {{ $current ? 'text-white' : '' }}"
                                     :title="collapsed && !drawer ? '{{ $group['label'] }}' : null">
                                 <svg class="h-5 w-5 shrink-0 {{ $current ? 'text-brand brightness-150' : 'opacity-70 group-hover:opacity-100' }}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6"><path stroke-linecap="round" stroke-linejoin="round" d="{{ $icons[$group['icon']] }}"/></svg>
-                                <span x-show="!collapsed || drawer" class="flex-1 truncate">{{ $group['label'] }}</span>
-                                <svg x-show="!collapsed || drawer" class="h-4 w-4 shrink-0 opacity-60 transition-transform" :class="g && 'rotate-180'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+                                <span data-nav-label class="flex-1 truncate">{{ $group['label'] }}</span>
+                                <svg data-nav-label class="h-4 w-4 shrink-0 opacity-60 transition-transform" :data-rot="g" @if ($open) data-rot @endif fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
                             </button>
-                            <div x-show="g && (!collapsed || drawer)" x-cloak class="mt-1 space-y-0.5 pb-2 pl-5">
+                            <div x-show="g" data-nav-label @unless ($open) x-cloak @endunless class="mt-1 space-y-0.5 pb-2 pl-5">
+                                @php $section = null; @endphp
                                 @foreach ($items as $item)
-                                    @php $active = request()->routeIs($item[1]); @endphp
+                                    @php $active = empty($item['children']) && request()->routeIs($item[1]); @endphp
+                                    @if (($item[3] ?? null) && $item[3] !== $section)
+                                        @php $section = $item[3]; @endphp
+                                        <p class="mt-3 mb-1 flex items-center gap-2 px-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                                            <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="{{ $icons['users'] }}"/></svg>
+                                            {{ $section }}
+                                        </p>
+                                    @endif
+                                    @if (! empty($item['children']))
+                                        @php $inside = request()->routeIs(...$routesOf($item)); @endphp
+                                        <a href="{{ route($item[1]) }}" wire:navigate class="relative mt-1 flex items-center rounded-lg py-2 pl-5 pr-3 text-[13px] font-semibold transition {{ $inside ? 'text-white' : 'text-slate-300 hover:bg-white/5 hover:text-white' }}">
+                                            <span class="absolute left-1.5 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full {{ $inside ? 'bg-white' : 'bg-white/25' }}"></span>
+                                            {{ $item[0] }}
+                                        </a>
+                                        <div class="ml-4 space-y-0.5 border-l border-white/10 pl-2">
+                                            @foreach ($item['children'] as $child)
+                                                @php $childActive = request()->routeIs($child[1], ...($child[2] ?? [])); @endphp
+                                                <a href="{{ route($child[1]) }}" wire:navigate @if ($childActive) aria-current="page" @endif
+                                                   class="block rounded-lg px-3 py-1.5 text-[13px] transition {{ $childActive ? 'bg-brand/90 font-semibold text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">{{ $child[0] }}</a>
+                                            @endforeach
+                                        </div>
+                                        @continue
+                                    @endif
                                     <a href="{{ route($item[1]) }}" wire:navigate
                                        class="relative flex items-center rounded-lg py-2 pl-5 pr-3 text-[13px] transition {{ $active ? 'bg-brand/90 font-semibold text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}"
                                        @if ($active) aria-current="page" @endif>
@@ -124,11 +157,11 @@
                     @else
                         <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15 text-sm font-semibold text-white">{{ strtoupper(substr($user->name, 0, 1)) }}</span>
                     @endif
-                    <div x-show="!collapsed || drawer" class="min-w-0 flex-1">
+                    <div data-nav-label class="min-w-0 flex-1">
                         <p class="truncate text-[13px] font-medium text-white">{{ $user->name }}</p>
                         <p class="truncate text-xs text-slate-400">{{ $user->role?->name ?? 'No role' }}</p>
                     </div>
-                    <form method="POST" action="{{ route('logout') }}" x-show="!collapsed || drawer">@csrf
+                    <form method="POST" action="{{ route('logout') }}" data-nav-label>@csrf
                         <button class="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white" aria-label="Sign out" title="Sign out">
                             <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15M12 9l-3 3m0 0l3 3m-3-3h12.75"/></svg>
                         </button>

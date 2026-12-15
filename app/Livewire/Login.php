@@ -30,7 +30,8 @@ class Login extends Component
         RateLimiter::clear($key);
         session()->regenerate();
 
-        return $this->redirectRoute('dashboard', navigate: true);
+        // Back to the page that asked for sign-in (e.g. a document link in an email), else the dashboard.
+        return $this->redirectIntended(route('dashboard'), navigate: true);
     }
 
     public function render()

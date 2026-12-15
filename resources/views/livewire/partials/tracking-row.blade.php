@@ -1,0 +1,58 @@
+{{-- One assignment row on the tracking screen. $nested = shown under an employee group. --}}
+@php $state = $doc->state(); @endphp
+<tr wire:key="doc-{{ $doc->id }}" class="border-t border-slate-100 hover:bg-slate-50/60">
+    <td class="td">
+        <div @class(['flex items-center gap-2', 'pl-16' => $nested])>
+            @if ($nested)<span class="h-px w-3 bg-slate-300" aria-hidden="true"></span>@endif
+            <div class="min-w-0">
+                <p class="font-medium text-slate-900">{{ $doc->title }} (v{{ $doc->version }})</p>
+                @unless ($nested)
+                    <p class="truncate text-xs text-slate-500">{{ collect([$doc->employee?->display_name, $doc->employee?->employee_code, $doc->employee?->department?->name])->filter()->implode(' • ') }}</p>
+                @endunless
+            </div>
+        </div>
+    </td>
+    <td class="td whitespace-nowrap">{{ $doc->assigned_at?->format('j M Y') }}</td>
+    @php $deadline = $doc->employee?->deadline(); @endphp
+    <td @class(['td whitespace-nowrap', 'font-medium text-red-600' => in_array($state, ['pending', 'overdue', 'declined'], true) && $deadline?->isPast()])>
+        {{ $deadline?->format('j M Y') ?? '—' }}
+        @if ($doc->due_at && ! $doc->due_at->isSameDay($deadline))<p class="text-xs font-normal text-slate-400">Doc due {{ $doc->due_at->format('j M Y') }}</p>@endif
+    </td>
+    <td class="td"><span class="pill {{ $doc->stateClasses() }}">{{ $doc->stateLabel() }}</span></td>
+    <td class="td text-slate-600">{{ $progress($doc) }}</td>
+    <td class="td">
+        <div class="flex items-center justify-end gap-1">
+            @if ($state === 'declined')
+                <a href="{{ route('documents.respond', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn-primary whitespace-nowrap px-2.5 py-1 text-xs" title="Reply, revise or withdraw">Respond</a>
+                <a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn px-2.5 py-1 text-xs">View</a>
+            @elseif (in_array($state, ['pending', 'overdue'], true))
+                <button type="button" wire:click="remind({{ $doc->id }})" class="btn whitespace-nowrap px-2.5 py-1 text-xs">Send Reminder</button>
+                @if ($state === 'overdue')
+                    <button type="button" wire:click="extend({{ $doc->id }})" class="btn px-2.5 py-1 text-xs" title="Move the deadline 7 days later">Extend</button>
+                @else
+                    <a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn px-2.5 py-1 text-xs">View</a>
+                @endif
+            @elseif ($state === 'completed')
+                <a href="{{ route('employee-documents.download', $doc) }}" class="btn whitespace-nowrap px-2.5 py-1 text-xs">Download PDF</a>
+                <a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn px-2.5 py-1 text-xs">View</a>
+            @elseif ($state === 'draft')
+                <a href="{{ route('documents.assign', ['draft' => $doc->id]) }}" wire:navigate class="btn-primary whitespace-nowrap px-2.5 py-1 text-xs">Continue &amp; send</a>
+            @endif
+            <x-actions-menu :label="'More actions for '.$doc->title">
+                @if (in_array($state, ['pending', 'overdue', 'declined'], true))
+                    <a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate role="menuitem" tabindex="-1" class="menu-item">View document</a>
+                    <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="extend({{ $doc->id }})">Extend deadline 7 days</button>
+                    <a href="{{ route('employee-documents.download', $doc) }}" role="menuitem" tabindex="-1" class="menu-item">Download PDF</a>
+                    <button type="button" role="menuitem" tabindex="-1" class="menu-item text-red-600" wire:click="revoke({{ $doc->id }})" wire:confirm="Revoke “{{ $doc->title }}”? The employee will no longer see it.">Revoke</button>
+                @elseif ($state === 'completed')
+                    <a href="{{ route('employees.show', ['employee' => $doc->employee_id, 'tab' => 'hrdocs', 'from' => 'tracking']) }}" wire:navigate role="menuitem" tabindex="-1" class="menu-item">Open employee record</a>
+                @else
+                    @if ($state === 'revoked' && $doc->hr_document_id)
+                        <a href="{{ route('documents.assign', ['template' => $doc->hr_document_id, 'employee' => $doc->employee_id]) }}" wire:navigate role="menuitem" tabindex="-1" class="menu-item">Assign again</a>
+                    @endif
+                    <button type="button" role="menuitem" tabindex="-1" class="menu-item text-red-600" wire:click="deleteDraft({{ $doc->id }})" wire:confirm="Remove this {{ $state }} assignment?">Remove</button>
+                @endif
+            </x-actions-menu>
+        </div>
+    </td>
+</tr>

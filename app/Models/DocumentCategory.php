@@ -9,7 +9,10 @@ class DocumentCategory extends Model
 {
     use BelongsToCompany;
 
-    protected $fillable = ['company_id', 'name', 'is_active'];
+    /** Where a document type belongs in the employee's HR Documents tab. */
+    public const STAGES = ['onboarding' => 'Onboarding', 'career' => 'Career & Promotions'];
+
+    protected $fillable = ['company_id', 'name', 'stage', 'is_active'];
 
     protected function casts(): array
     {
@@ -22,5 +25,13 @@ class DocumentCategory extends Model
         $names = static::where('is_active', true)->orderBy('name')->pluck('name')->all();
 
         return $names ?: HrDocument::CATEGORIES;
+    }
+
+    /** onboarding | career for a category name; built-in names are guessed from their wording. */
+    public static function stageFor(?string $name): string
+    {
+        $stages = once(fn () => static::pluck('stage', 'name')->all());
+
+        return $stages[$name] ?? (preg_match('/promot|salary|revision|increment|transfer|appraisal|confirmation/i', (string) $name) ? 'career' : 'onboarding');
     }
 }

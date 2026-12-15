@@ -6,12 +6,11 @@
     <section class="card mb-4">
         <h2 class="mb-1 font-semibold">1. Upload a CSV</h2>
         <p class="mb-3 text-sm text-slate-600">Columns: {{ implode(', ', \App\Livewire\Imports::COLUMNS) }}. Department and position names must already exist in Master Data. Dates use YYYY-MM-DD. Up to 500 rows, 2 MB.</p>
-        <div class="flex flex-wrap items-center gap-3">
-            <input type="file" wire:model="file" accept=".csv,text/csv" class="text-sm">
+        <div class="grid gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-start">
+            <x-file-upload wire-model="file" accept=".csv,text/csv" />
             <button wire:click="upload" wire:loading.attr="disabled" class="btn-primary">Check file</button>
             <button wire:click="template" class="btn">Download template</button>
         </div>
-        @error('file') <p class="error">{{ $message }}</p> @enderror
     </section>
 
     @if ($batch)

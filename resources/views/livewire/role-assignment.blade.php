@@ -1,5 +1,5 @@
 <div>
-    <x-page-header title="Employee Role, Grade & Reporting Assignment" subtitle="Assign department, position, grade and line manager during onboarding, promotion or transfer." :crumbs="['Master Setup: Employee Onboarding', 'Role & Reporting Assignment']">
+    <x-page-header title="Employee Role, Grade & Reporting Assignment" subtitle="Assign department, position, grade and line manager during onboarding, promotion or transfer." :crumbs="['Master Data Setup', 'Onboarding & profile', 'Role & Reporting Assignment']">
         <span class="badge bg-blue-50 text-blue-700 ring-1 ring-blue-200">Onboarding / Promotion / Transfer</span>
     </x-page-header>
 

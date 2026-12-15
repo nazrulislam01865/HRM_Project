@@ -161,7 +161,10 @@ class ProfileEdit extends Component
 
     public function saveAndContinue(): void
     {
-        $this->persist(true, true);
+        $profile = $this->profile();
+        // Each tab's change is independent once the profile is submitted: no
+        // need to work through every other tab too, so don't auto-advance.
+        $this->persist(true, ! $profile->submitted_at);
     }
 
     private function persist(bool $strict, bool $advance): void

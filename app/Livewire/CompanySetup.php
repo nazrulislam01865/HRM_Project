@@ -19,12 +19,41 @@ class CompanySetup extends Component
 
     public bool $saved = false;
 
+    public ?string $logoPath = null;
+
     public function mount(): void
     {
         $company = auth()->user()->company;
         $this->name = $company->name;
         $this->themePrimary = $company->theme_primary;
         $this->themeAccent = $company->theme_accent;
+        $this->logoPath = $company->logo_path;
+    }
+
+    /** The logo uploads and is stored immediately, ahead of the rest of the form. */
+    public function saveLogo(): void
+    {
+        $this->validate(['logo' => 'required|image|max:1024']);
+
+        $company = auth()->user()->company;
+        if ($company->logo_path) {
+            \Illuminate\Support\Facades\Storage::disk('public')->delete($company->logo_path);
+        }
+        $company->update(['logo_path' => $this->logo->store('logos', 'public')]);
+        $this->logoPath = $company->logo_path;
+        $this->reset('logo');
+        session()->flash('status', 'Logo updated.');
+    }
+
+    public function removeLogo(): void
+    {
+        $company = auth()->user()->company;
+        if ($company->logo_path) {
+            \Illuminate\Support\Facades\Storage::disk('public')->delete($company->logo_path);
+            $company->update(['logo_path' => null]);
+        }
+        $this->logoPath = null;
+        session()->flash('status', 'Logo removed.');
     }
 
     public function save()
@@ -33,7 +62,6 @@ class CompanySetup extends Component
             'name' => 'required|string|max:150',
             'themePrimary' => ['required', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'themeAccent' => ['required', 'regex:/^#[0-9a-fA-F]{6}$/'],
-            'logo' => 'nullable|image|max:1024',
         ]);
 
         $company = auth()->user()->company;
@@ -42,9 +70,6 @@ class CompanySetup extends Component
             'theme_primary' => $this->themePrimary,
             'theme_accent' => $this->themeAccent,
         ];
-        if ($this->logo) {
-            $data['logo_path'] = $this->logo->store('logos', 'public');
-        }
         $company->fill($data);
         $changed = collect($company->getDirty())->map(fn ($v, $k) => ['from' => $company->getOriginal($k), 'to' => $v])->all();
         $company->save();

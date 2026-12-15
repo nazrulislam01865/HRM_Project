@@ -44,4 +44,14 @@ class User extends Authenticatable
 
         return in_array($permission, $this->role?->permissions ?? [], true);
     }
+
+    /** Every user in the company whose role grants $permission (system roles always qualify). */
+    public static function withPermission(string $permission, int $companyId): \Illuminate\Support\Collection
+    {
+        $roleIds = Role::withoutGlobalScopes()->where('company_id', $companyId)
+            ->where(fn ($q) => $q->where('is_system', true)->orWhereJsonContains('permissions', $permission))
+            ->pluck('id');
+
+        return static::where('company_id', $companyId)->whereIn('role_id', $roleIds)->get();
+    }
 }

@@ -51,6 +51,69 @@ class EmployeeForm extends Component
 
     public bool $createLogin = true;
 
+    /** The saved draft this form was opened from, if any. */
+    public ?int $draftId = null;
+
+    /** Form fields kept in a draft. */
+    private const DRAFT_FIELDS = [
+        'firstName', 'lastName', 'workEmail', 'departmentId', 'positionId', 'joinDate', 'workCountry', 'officeCity',
+        'employmentType', 'reportingManagerId', 'officeSite', 'workArrangement', 'workPhone', 'deadlineChoice',
+        'customDays', 'documentIds', 'createLogin',
+    ];
+
+    public function mount(): void
+    {
+        // Continue a saved draft: /employees/create?draft=3
+        $id = (int) request()->query('draft');
+        if ($id && auth()->user()->can('employees.manage')) {
+            $draft = \App\Models\EmployeeDraft::findOrFail($id);
+            $this->draftId = $draft->id;
+            foreach (self::DRAFT_FIELDS as $field) {
+                if (array_key_exists($field, $draft->data)) {
+                    $this->{$field} = $draft->data[$field];
+                }
+            }
+            if ($this->deadlineChoice === '5') {
+                $this->deadlineChoice = 'policy'; // the old "5 days" option equals the policy
+            }
+        }
+    }
+
+    /** Keep what has been typed so far, without checking it, so the employee can be finished later. */
+    public function saveDraft()
+    {
+        $this->resetErrorBag();
+        $data = [];
+        foreach (self::DRAFT_FIELDS as $field) {
+            $data[$field] = $this->{$field};
+        }
+
+        $label = trim($this->firstName.' '.$this->lastName) ?: (trim($this->workEmail) ?: 'Untitled employee');
+        $draft = $this->draftId ? \App\Models\EmployeeDraft::find($this->draftId) : null;
+
+        if ($draft) {
+            $draft->update(['label' => $label, 'data' => $data]);
+        } else {
+            $draft = \App\Models\EmployeeDraft::create(['label' => $label, 'data' => $data, 'created_by' => auth()->id()]);
+            $this->draftId = $draft->id;
+        }
+
+        \App\Models\AuditLog::record('Employee draft saved', 'EmployeeDraft', $label);
+        session()->flash('status', "Draft saved for {$label}. Open it from Add employee > Saved drafts to finish later.");
+
+        return $this->redirectRoute('employees.create', ['draft' => $draft->id], navigate: true);
+    }
+
+    public function deleteDraft(int $id): void
+    {
+        $draft = \App\Models\EmployeeDraft::findOrFail($id);
+        \App\Models\AuditLog::record('Employee draft deleted', 'EmployeeDraft', $draft->label);
+        $draft->delete();
+        if ($this->draftId === $id) {
+            $this->draftId = null;
+        }
+    }
+
     /** Positions follow the chosen department, so a stale selection is cleared. */
     public function updatedDepartmentId(): void
     {
@@ -90,7 +153,7 @@ class EmployeeForm extends Component
             'officeSite' => 'nullable|string|max:150',
             'workArrangement' => ['required', Rule::in(Employee::ARRANGEMENTS)],
             'workPhone' => 'required|string|max:30',
-            'deadlineChoice' => ['required', Rule::in(['policy', '3', '5', 'custom'])],
+            'deadlineChoice' => ['required', Rule::in(['policy', '3', '5', '7', '10', '14', 'custom'])],
             'customDays' => ['exclude_unless:deadlineChoice,custom', 'required', 'integer', 'between:1,60'],
             'documentIds' => ['array'],
             'documentIds.*' => [Rule::exists('hr_documents', 'id')->where('company_id', $companyId)->whereNull('archived_at')],
@@ -103,7 +166,7 @@ class EmployeeForm extends Component
 
         $days = match ($this->deadlineChoice) {
             'policy', '5' => 5,
-            '3' => 3,
+            '3', '7', '10', '14' => (int) $this->deadlineChoice,
             default => (int) $this->customDays,
         };
 
@@ -149,8 +212,13 @@ class EmployeeForm extends Component
             }
         }
 
-        foreach (HrDocument::whereIn('id', $this->documentIds)->get() as $document) {
+        foreach (HrDocument::assignable()->whereIn('id', $this->documentIds)->get() as $document) {
             $document->assignTo($employee->fresh());
+        }
+
+        // The employee now exists, so the draft it came from is no longer needed.
+        if ($this->draftId) {
+            \App\Models\EmployeeDraft::whereKey($this->draftId)->delete();
         }
 
         session()->flash('status', $message);
@@ -166,10 +234,11 @@ class EmployeeForm extends Component
                 ? Position::where('department_id', $this->departmentId)->where('is_active', true)->orderBy('name')->get()
                 : collect(),
             'managers' => Employee::orderBy('display_name')->get(['id', 'display_name', 'employee_code']),
-            'templates' => HrDocument::whereNull('archived_at')->orderBy('title')->get(),
+            'templates' => HrDocument::assignable()->orderBy('title')->get(),
             'countries' => Employee::COUNTRIES,
             'types' => Employee::EMPLOYMENT_TYPES,
             'arrangements' => Employee::ARRANGEMENTS,
+            'drafts' => \App\Models\EmployeeDraft::with('author')->latest('updated_at')->get(),
         ]);
     }
 }

@@ -107,3 +107,55 @@ test('directory only shows the own company and filters by department', function 
         ->set('departmentId', $dept->id)->assertSee('Alice')
         ->set('search', 'zzz')->assertDontSee('Alice');
 });
+
+test('directory shows contact number with copy buttons, links names to profiles and drops the work location column', function () {
+    [$company, $dept, $pos] = companyWithStructure();
+    $e = Employee::withoutGlobalScopes()->create([
+        'company_id' => $company->id, 'employee_code' => 'EMP-001', 'display_name' => 'Alice Rahman', 'work_email' => 'alice@x.com',
+        'department_id' => $dept->id, 'position_id' => $pos->id, 'join_date' => '2025-01-01', 'work_country' => 'India',
+        'office_city' => 'Pune', 'employment_type' => 'Permanent', 'work_arrangement' => 'Remote', 'work_phone' => '+8801711111111', 'status' => 'active',
+    ]);
+    test()->actingAs(makeUser($company, ['employees.view', 'employees.manage']));
+
+    Livewire::test(EmployeeDirectory::class)
+        ->assertSee('Contact Number')->assertDontSee('Work Location')
+        ->assertSee('+8801711111111')->assertSee('Copy employee ID', false)->assertSee('Copy contact number', false)
+        ->assertSee(route('employees.show', $e), false)
+        ->call('setChip', 'remote')->assertSee('Alice Rahman')
+        ->call('setChip', 'on_leave')->assertDontSee('Alice Rahman')
+        ->call('setChip', 'all')->call('setLayout', 'grid')->assertSee('Alice Rahman')
+        ->call('export')->assertFileDownloaded('employee-directory-'.now()->format('Ymd').'.csv');
+});
+
+test('add employee can be saved as a draft, continued later and the draft is removed once the employee is added', function () {
+    [$company, $dept, $pos] = companyWithStructure();
+    test()->actingAs(makeUser($company, ['employees.manage']));
+
+    // A draft needs no required fields.
+    Livewire::test(EmployeeForm::class)->set('firstName', 'Sara')->set('departmentId', $dept->id)
+        ->call('saveDraft')->assertHasNoErrors();
+
+    $draft = \App\Models\EmployeeDraft::firstOrFail();
+    expect($draft->label)->toBe('Sara')->and($draft->data['departmentId'])->toBe($dept->id);
+    expect(Employee::count())->toBe(0);
+
+    test()->get('/employees/create')->assertSee('Saved drafts');
+
+    // Opening the draft fills the form back in.
+    Livewire::withQueryParams(['draft' => $draft->id])->test(EmployeeForm::class)
+        ->assertSet('firstName', 'Sara')->assertSet('departmentId', $dept->id)->assertSet('draftId', $draft->id)
+        ->set(validEmployee($dept, $pos))->call('save')->assertHasNoErrors();
+
+    expect(Employee::count())->toBe(1)->and(\App\Models\EmployeeDraft::count())->toBe(0);
+});
+
+test('a draft can be deleted', function () {
+    [$company] = companyWithStructure();
+    test()->actingAs(makeUser($company, ['employees.manage']));
+    Livewire::test(EmployeeForm::class)->set('workEmail', 'x@y.com')->call('saveDraft');
+    $draft = \App\Models\EmployeeDraft::firstOrFail();
+    expect($draft->label)->toBe('x@y.com');
+
+    Livewire::test(EmployeeForm::class)->call('deleteDraft', $draft->id);
+    expect(\App\Models\EmployeeDraft::count())->toBe(0);
+});

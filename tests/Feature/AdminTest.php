@@ -1,7 +1,7 @@
 <?php
 
 use App\Livewire\AuditLogView;
-use App\Livewire\DocumentLibrary;
+use App\Livewire\DocumentAssign;
 use App\Livewire\EmployeeForm;
 use App\Livewire\Imports;
 use App\Livewire\Login;
@@ -51,9 +51,9 @@ test('assigning a document fills placeholders, applies HR edits, emails a PDF an
     ]);
     test()->actingAs(makeUser($company, ['documents.manage']));
 
-    $c = Livewire::test(DocumentLibrary::class)->call('startAssign', $doc->id)->set('employeeIds', [$employee->id])->call('preview');
+    $c = Livewire::withQueryParams(['template' => $doc->id])->test(DocumentAssign::class)->call('addEmployee', $employee->id);
     expect($c->get('values'))->toHaveKeys(['employee_name', 'salary', 'position'])->and($c->get('values')['employee_name'])->toBe($employee->display_name);
-    $c->set('values.salary', 'USD 5,000')->call('assign')->assertHasNoErrors();
+    $c->set('values.salary', 'USD 5,000')->set('values.position', 'Engineer')->call('send')->assertHasNoErrors();
 
     $assignment = EmployeeDocument::first();
     expect($assignment->content)->toContain($employee->display_name)->toContain('USD 5,000')->not->toContain('{{');
@@ -155,13 +155,13 @@ test('HR can rewrite the document text for one assignment without changing the t
     ]);
     test()->actingAs(makeUser($company, ['documents.manage']));
 
-    $c = Livewire::test(DocumentLibrary::class)->call('startAssign', $doc->id)->set('employeeIds', [$employee->id])->call('preview');
-    expect($c->get('draft'))->toBe('Original text.');
-    $c->set('draft', 'Hello {{employee_name}}, custom wording {{bonus}}.');
+    $c = Livewire::withQueryParams(['template' => $doc->id])->test(DocumentAssign::class)->call('addEmployee', $employee->id)->call('customizeWording');
+    expect($c->get('wording'))->toBe('Original text.');
+    $c->set('wording', '<p>Hello {{employee_name}}, custom wording {{bonus}}.</p>');
     expect($c->get('values'))->toHaveKeys(['employee_name', 'bonus']);
-    $c->set('values.bonus', '10%')->call('assign');
+    $c->set('values.bonus', '10%')->call('send')->assertHasNoErrors();
 
-    expect(EmployeeDocument::first()->content)->toBe("Hello {$employee->display_name}, custom wording 10%.")
+    expect(EmployeeDocument::first()->content)->toBe("<p>Hello {$employee->display_name}, custom wording 10%.</p>")
         ->and($doc->fresh()->content)->toBe('Original text.');
 });
 
@@ -175,7 +175,7 @@ test('an employee sees only their own workspace, a dashboard with tasks and docu
     $doc->assignTo($employee);
 
     test()->actingAs($me)->get('/')->assertOk()
-        ->assertSee('My tasks')->assertSee('Documents to sign')->assertSee('Code of Conduct')
+        ->assertSee('My tasks')->assertSee('Documents waiting for you')->assertSee('Code of Conduct')
         ->assertDontSee('Employees</p>', false)->assertDontSee('Onboarding checklist')->assertDontSee('Reporting &amp; Admin', false)
         ->assertSee("/employees/{$employee->id}?tab=hrdocs", false);
     test()->get('/employees')->assertForbidden();

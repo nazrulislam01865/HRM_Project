@@ -43,6 +43,29 @@
     .tab-active { @apply border-b-2 border-brand font-semibold text-brand hover:text-brand; }
     .doc-head { @apply mb-3 border-b-2 border-brand pb-2 text-base font-bold; }
 
+    /* Rendered document text (template editor, previews, employee view). Tailwind resets these tags. */
+    .doc-body p, .doc-body div { @apply mb-2; }
+    .doc-body h1 { @apply mb-2 text-xl font-bold; }
+    .doc-body h2 { @apply mb-2 text-lg font-bold; }
+    .doc-body h3, .doc-body h4 { @apply mb-2 font-semibold; }
+    .doc-body ul { @apply mb-2 list-disc pl-6; }
+    .doc-body ol { @apply mb-2 list-decimal pl-6; }
+    .doc-body table { @apply mb-2 w-full border-collapse; }
+    .doc-body td, .doc-body th { @apply border border-slate-300 px-2 py-1 text-left align-top; }
+    .doc-body code, .doc-body pre { @apply rounded bg-slate-100 px-1 font-mono text-[0.9em]; }
+    .doc-body blockquote { @apply mb-2 border-l-4 border-slate-200 pl-3 text-slate-600; }
+    /* A Word-like A4 page used by the live previews. */
+    .doc-page { @apply mx-auto min-h-[60rem] w-full max-w-[42rem] bg-white px-10 py-10 text-[13.5px] leading-relaxed text-slate-900 shadow-md ring-1 ring-slate-200; font-family: Calibri, 'Segoe UI', Arial, sans-serif; }
+    .editor-area:empty::before { content: attr(data-placeholder); @apply text-slate-400; }
+    .sig-script { font-family: 'Segoe Script', 'Brush Script MT', 'Lucida Handwriting', 'Snell Roundhand', cursive; }
+    .chip {@apply inline-flex items-center rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-700 hover:border-[var(--brand)] hover:text-[var(--brand)]; }
+    .menu-item { @apply block w-full px-3 py-2 text-left text-slate-700 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none; }
+    .stat { @apply rounded-xl border border-slate-200 bg-white p-5 shadow-sm; }
+    .stat-label { @apply text-sm text-slate-500; }
+    .stat-value { @apply mt-1 text-2xl font-bold text-slate-900; }
+    .stat-hint { @apply mt-1 text-xs text-slate-500; }
+    .pill {@apply inline-flex items-center whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset; }
+
     /* On/off switch: <input type="checkbox" class="peer sr-only"><span class="toggle"></span> */
     .toggle { @apply relative inline-block h-6 w-11 shrink-0 rounded-full bg-slate-300 transition; }
     .toggle::after { content: ''; @apply absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition; }
@@ -56,3 +79,14 @@
     .progress::-webkit-progress-value { background-color: var(--brand); border-radius: 4px; }
     .progress::-moz-progress-bar { background-color: var(--brand); border-radius: 4px; }
 }
+
+/* Collapsed sidebar: driven by a server-rendered attribute so the first paint is already right. */
+@media (min-width: 48rem) {
+    .nav-aside[data-collapsed] { width: 72px; }
+    .nav-aside[data-collapsed] [data-nav-label] { display: none !important; }
+}
+
+/* Reserve the scrollbar space so pages with and without a scrollbar line up the same. */
+html { scrollbar-gutter: stable; }
+
+[data-rot] { transform: rotate(180deg); }

@@ -6,18 +6,83 @@ use App\Models\ProfileChangeRequest;
 use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Livewire\Attributes\Url;
 use Livewire\Component;
+use Livewire\WithPagination;
 
 class ProfileChangeReview extends Component
 {
+    use WithPagination;
+
+    /** Which bucket of requests is shown: pending (includes partially-approved), approved, rejected. */
+    #[Url(as: 'tab')]
+    public string $tab = 'pending';
+
     /** @var array<int, array<int, string>> request id => selected change keys */
     public array $selected = [];
+
+    /** @var array<int, bool> request id => composing a rejection for it right now */
+    public array $rejecting = [];
+
+    /** @var array<int, string> request id => rejection comment being typed */
+    public array $comment = [];
+
+    public function updatedTab(): void
+    {
+        $this->resetPage();
+    }
+
+    public function setTab(string $tab): void
+    {
+        if (in_array($tab, ['pending', 'approved', 'partial', 'rejected'], true)) {
+            $this->tab = $tab;
+            $this->resetPage();
+        }
+    }
+
+    /** Toggle every still-pending key of one request between selected and cleared. */
+    public function toggleRequestAll(int $requestId): void
+    {
+        $request = ProfileChangeRequest::findOrFail($requestId);
+        $pendingKeys = collect($request->changes)->where('decision', 'pending')->pluck('key')->all();
+        $current = $this->selected[$requestId] ?? [];
+
+        $this->selected[$requestId] = count(array_intersect($pendingKeys, $current)) === count($pendingKeys)
+            ? []
+            : $pendingKeys;
+    }
+
+    /** Toggle every still-pending key of every pending/partial request, not just this page. */
+    public function toggleSelectAllAcrossEmployees(): void
+    {
+        $allSelected = $this->allAcrossSelected();
+        $requests = ProfileChangeRequest::where('status', 'pending')->get();
+
+        foreach ($requests as $request) {
+            $pendingKeys = collect($request->changes)->where('decision', 'pending')->pluck('key')->all();
+            $this->selected[$request->id] = $allSelected ? [] : $pendingKeys;
+        }
+    }
+
+    public function startReject(int $requestId): void
+    {
+        if (($this->selected[$requestId] ?? []) === []) {
+            $this->addError("selected.$requestId", 'Select at least one change.');
+
+            return;
+        }
+        $this->rejecting[$requestId] = true;
+    }
+
+    public function cancelReject(int $requestId): void
+    {
+        unset($this->rejecting[$requestId], $this->comment[$requestId]);
+    }
 
     public function decide(int $requestId, string $decision): void
     {
         abort_unless(in_array($decision, ['approved', 'rejected'], true), 422);
 
-        $request = ProfileChangeRequest::with('employee.user')->findOrFail($requestId);
         $keys = $this->selected[$requestId] ?? [];
         if ($keys === []) {
             $this->addError("selected.$requestId", 'Select at least one change.');
@@ -25,6 +90,35 @@ class ProfileChangeReview extends Component
             return;
         }
 
+        $comment = trim($this->comment[$requestId] ?? '');
+        if ($decision === 'rejected' && $comment === '') {
+            $this->addError("comment.$requestId", 'A rejection comment is required.');
+
+            return;
+        }
+
+        $this->apply($requestId, $decision, $keys, $comment);
+
+        unset($this->selected[$requestId], $this->rejecting[$requestId], $this->comment[$requestId]);
+        $this->resetErrorBag();
+    }
+
+    /** The top bar's "Approve All Selected": approves every selection that isn't mid-rejection. */
+    public function approveAllSelected(): void
+    {
+        foreach ($this->selected as $requestId => $keys) {
+            if ($keys === [] || ($this->rejecting[$requestId] ?? false)) {
+                continue;
+            }
+            $this->apply($requestId, 'approved', $keys, '');
+            unset($this->selected[$requestId]);
+        }
+        $this->resetErrorBag();
+    }
+
+    private function apply(int $requestId, string $decision, array $keys, string $comment): void
+    {
+        $request = ProfileChangeRequest::with('employee.user')->findOrFail($requestId);
         $changes = $request->changes;
         $profile = $request->employee->profileRecord();
         $data = $profile->data ?? [];
@@ -41,8 +135,11 @@ class ProfileChangeReview extends Component
                         'id_document' => $profile->fill(['id_document_path' => $payload['path'], 'id_document_name' => $payload['name']]),
                         default => $data[$change['key']] = $change['requested'],
                     };
-                } elseif ($change['key'] === 'id_document' && $payload) {
-                    Storage::disk('local')->delete($payload['path']);
+                } else {
+                    $change['comment'] = $comment;
+                    if ($change['key'] === 'id_document' && $payload) {
+                        Storage::disk('local')->delete($payload['path']);
+                    }
                 }
             }
         }
@@ -54,7 +151,7 @@ class ProfileChangeReview extends Component
 
         $profile->data = $data;
         $profile->save();
-        \App\Models\AuditLog::record('Profile change '.$decision, 'Employee', $request->employee->employee_code.' '.$request->employee->display_name, ['fields' => $keys]);
+        \App\Models\AuditLog::record('Profile change '.$decision, 'Employee', $request->employee->employee_code.' '.$request->employee->display_name, ['fields' => $keys] + ($comment !== '' ? ['comment' => $comment] : []));
         $request->update([
             'changes' => $changes, 'status' => $status,
             'decided_by' => $pending === 0 ? auth()->id() : null,
@@ -65,17 +162,44 @@ class ProfileChangeReview extends Component
             DatabaseNotification::forceCreate([
                 'id' => (string) Str::uuid(), 'type' => 'profile-change-decided',
                 'notifiable_type' => $request->employee->user::class, 'notifiable_id' => $request->employee->user->id,
-                'data' => ['title' => 'Profile change '.$status, 'body' => 'HR reviewed your profile change request.'],
+                // Links to the employee's change history, where each field's decision and HR comment are shown.
+                'data' => ['title' => 'Profile change '.$status, 'body' => 'HR reviewed your profile change request. Open it to see the decision and any comment.',
+                    'action_url' => route('employees.show', ['employee' => $request->employee_id, 'tab' => 'history'])],
             ]);
         }
+    }
 
-        unset($this->selected[$requestId]);
-        $this->resetErrorBag();
+    private function allAcrossSelected(): bool
+    {
+        return ProfileChangeRequest::where('status', 'pending')->get()->every(function ($request) {
+            $pendingKeys = collect($request->changes)->where('decision', 'pending')->pluck('key')->all();
+            $current = $this->selected[$request->id] ?? [];
+
+            return $pendingKeys === [] || count(array_intersect($pendingKeys, $current)) === count($pendingKeys);
+        });
     }
 
     public function render()
     {
-        $requests = ProfileChangeRequest::with('employee')->orderByRaw("status = 'pending' desc")->latest()->limit(30)->get();
+        $counts = [
+            'pending' => ProfileChangeRequest::where('status', 'pending')->count(),
+            'approved' => ProfileChangeRequest::where('status', 'approved')->count(),
+            'partial' => ProfileChangeRequest::where('status', 'partial')->count(),
+            'rejected' => ProfileChangeRequest::where('status', 'rejected')->count(),
+        ];
+
+        $statuses = match ($this->tab) {
+            'approved' => ['approved'],
+            'partial' => ['partial'],
+            'rejected' => ['rejected'],
+            default => ['pending'],
+        };
+
+        $requests = ProfileChangeRequest::with('employee')
+            ->whereIn('status', $statuses)
+            ->orderByRaw("status = 'pending' desc")
+            ->latest()
+            ->paginate(5);
 
         // Each request needs an array to bind its checkboxes to. Without it Livewire treats
         // selected.<id> as one true/false value, so ticking one box ticks them all.
@@ -85,6 +209,8 @@ class ProfileChangeReview extends Component
             }
         }
 
-        return view('livewire.profile-change-review', ['requests' => $requests]);
+        return view('livewire.profile-change-review', [
+            'requests' => $requests, 'counts' => $counts, 'allAcrossSelected' => $this->allAcrossSelected(),
+        ]);
     }
 }

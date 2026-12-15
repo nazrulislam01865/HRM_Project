@@ -37,23 +37,7 @@ class DatabaseSeeder extends Seeder
         );
 
         $admin_user = User::where('email', 'admin@example.com')->first();
-        if ($admin_user->notifications()->doesntExist()) {
-            foreach ([
-                ['Profile changes awaiting review', 'Open the review queue to check submitted changes.', 2],
-                ['Onboarding checklist update', 'Check employee progress and outstanding steps.', 3],
-                ['HR document library updated', 'Review the available onboarding templates.', 4],
-            ] as [$title, $body, $daysAgo]) {
-                $admin_user->notifications()->forceCreate([
-                    'id' => (string) \Illuminate\Support\Str::uuid(),
-                    'type' => 'sample',
-                    'notifiable_type' => User::class,
-                    'notifiable_id' => $admin_user->id,
-                    'data' => ['title' => $title, 'body' => $body],
-                    'created_at' => now()->subDays($daysAgo),
-                    'updated_at' => now()->subDays($daysAgo),
-                ]);
-            }
-        }
+        // No sample notifications: every real notification links to the item it is about.
 
         if (! \App\Models\AuditLog::withoutGlobalScopes()->where('company_id', $company->id)->exists()) {
             foreach ([

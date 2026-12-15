@@ -1,7 +1,34 @@
 <div>
-    <x-page-header title="Add Employee" :crumbs="['Employee Onboarding & Profile', 'Add Employee']">
+    <x-page-header title="Add Employee" :crumbs="['Onboarding & Profile', 'Add Employee']">
         <a href="{{ route('employees') }}" wire:navigate class="text-sm text-[var(--brand)]">Employee Directory</a>
     </x-page-header>
+
+    @if (session('status'))
+        <div class="mb-4 rounded-md border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-800">{{ session('status') }}</div>
+    @endif
+
+    @if ($drafts->isNotEmpty())
+        <div class="card mb-5 p-0">
+            <h2 class="border-b border-slate-200 px-5 py-3 text-sm font-semibold">Saved drafts ({{ $drafts->count() }})</h2>
+            <ul class="divide-y divide-slate-100 text-sm">
+                @foreach ($drafts as $draft)
+                    <li class="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5" wire:key="draft-{{ $draft->id }}">
+                        <div>
+                            <span class="font-medium">{{ $draft->label }}</span>
+                            @if ($draft->id === $draftId)<span class="badge ml-1 bg-blue-50 text-blue-700 ring-1 ring-blue-200">Editing now</span>@endif
+                            <p class="text-xs text-slate-500">Saved {{ $draft->updated_at->diffForHumans() }}{{ $draft->author ? ' by '.$draft->author->name : '' }}</p>
+                        </div>
+                        <div class="flex gap-2">
+                            @if ($draft->id !== $draftId)
+                                <a href="{{ route('employees.create', ['draft' => $draft->id]) }}" wire:navigate class="btn px-2.5 py-1 text-xs">Continue</a>
+                            @endif
+                            <button type="button" wire:click="deleteDraft({{ $draft->id }})" wire:confirm="Delete the draft for {{ $draft->label }}?" class="btn px-2.5 py-1 text-xs text-red-600">Delete</button>
+                        </div>
+                    </li>
+                @endforeach
+            </ul>
+        </div>
+    @endif
 
     <form wire:submit="save" class="card w-full">
         <h2 class="font-semibold">Required work details</h2>
@@ -107,7 +134,9 @@
                 <select wire:model.live="deadlineChoice" class="input">
                     <option value="policy">Use policy (5 calendar days)</option>
                     <option value="3">3 calendar days</option>
-                    <option value="5">5 calendar days</option>
+                    <option value="7">7 calendar days</option>
+                    <option value="10">10 calendar days</option>
+                    <option value="14">14 calendar days</option>
                     <option value="custom">Custom days</option>
                 </select>
                 @error('deadlineChoice') <p class="error">{{ $message }}</p> @enderror
@@ -141,8 +170,12 @@
             @error('documentIds.*') <p class="error">{{ $message }}</p> @enderror
         </div>
 
-        <div class="mt-6 flex gap-2">
-            <button class="btn-primary">Add employee</button>
+        <div class="mt-6 flex flex-wrap gap-2">
+            <button type="submit" class="btn-primary">Add employee</button>
+            <button type="button" wire:click="saveDraft" class="btn">
+                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6"/></svg>
+                Save draft
+            </button>
             <a href="{{ route('employees') }}" wire:navigate class="btn">Cancel</a>
         </div>
     </form>

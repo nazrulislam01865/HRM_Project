@@ -2,10 +2,10 @@
 @php $state = $doc->state(); @endphp
 <tr wire:key="doc-{{ $doc->id }}" class="border-t border-slate-100 hover:bg-slate-50/60">
     <td class="td">
-        <div @class(['flex items-center gap-2', 'pl-16' => $nested])>
+        <div @class(['flex items-center gap-2', 'pl-11' => $nested])>
             @if ($nested)<span class="h-px w-3 bg-slate-300" aria-hidden="true"></span>@endif
             <div class="min-w-0">
-                <p class="font-medium text-slate-900">{{ $doc->title }} (v{{ $doc->version }})</p>
+                <p class="truncate font-medium text-slate-900" title="{{ $doc->title }}">{{ $doc->title }} <span class="font-normal text-slate-400">v{{ $doc->version }}</span></p>
                 @unless ($nested)
                     <p class="truncate text-xs text-slate-500">{{ collect([$doc->employee?->display_name, $doc->employee?->employee_code, $doc->employee?->department?->name])->filter()->implode(' • ') }}</p>
                 @endunless
@@ -30,14 +30,15 @@
                 {{ in_array($doc->id, $threads, true) ? 'Hide' : 'Show' }} conversation ({{ $doc->messages->count() }})
             </button>
         @endif
-    </td>    <td class="td text-slate-600">{{ $progress($doc) }}</td>
+    </td>
+    <td class="td text-xs text-slate-600">{{ $progress($doc) }}</td>
     <td class="td">
         <div class="flex items-center justify-end gap-1">
             @if ($state === 'declined')
                 <a href="{{ route('documents.respond', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn-primary whitespace-nowrap px-2.5 py-1 text-xs" title="Reply, revise or withdraw">Respond</a>
                 <a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn px-2.5 py-1 text-xs">View</a>
             @elseif (in_array($state, ['pending', 'overdue'], true))
-                <button type="button" wire:click="remind({{ $doc->id }})" class="btn whitespace-nowrap px-2.5 py-1 text-xs">Send Reminder</button>
+                <button type="button" wire:click="remind({{ $doc->id }})" class="btn whitespace-nowrap px-2.5 py-1 text-xs">Remind</button>
                 @if ($state === 'overdue')
                     <button type="button" wire:click="extend({{ $doc->id }})" class="btn px-2.5 py-1 text-xs" title="Move the deadline 7 days later">Extend</button>
                 @else
@@ -72,7 +73,7 @@
 </tr>
 @if ($doc->messages->isNotEmpty() && in_array($doc->id, $threads, true))
     <tr wire:key="thread-{{ $doc->id }}" class="bg-slate-50/70">
-        <td colspan="6" @class(['px-5 py-3', 'pl-20' => $nested])>
+        <td colspan="6" @class(['px-5 py-3', 'pl-16' => $nested])>
             @include('livewire.partials.document-thread', ['messages' => $doc->messages, 'viewerIsHr' => true])
         </td>
     </tr>

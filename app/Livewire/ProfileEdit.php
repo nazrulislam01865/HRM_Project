@@ -216,8 +216,19 @@ class ProfileEdit extends Component
         };
     }
 
-    private function profile(): EmployeeProfile
+    /** The employee is editing their own profile (not HR editing it for them). */
+    private function isSelf(): bool
     {
+        return $this->employee->user_id !== null && $this->employee->user_id === auth()->id();
+    }
+
+    /** Once an employee has submitted their profile, their own changes go to HR. HR's edits apply directly. */
+    private function needsReview(EmployeeProfile $profile): bool
+    {
+        return $profile->submitted_at !== null && $this->isSelf();
+    }
+
+    private function profile(): EmployeeProfile    {
         return $this->employee->profileRecord();
     }
 
@@ -309,7 +320,8 @@ class ProfileEdit extends Component
             return;
         }
         $profile = $this->profile();
-        $submitted = (bool) $profile->submitted_at;
+        $submitted = $this->needsReview($profile);
+        $before = array_keys($profile->files());
 
         match ($this->tab) {
             'personal' => $this->savePersonal($profile, $strict, $submitted),
@@ -317,6 +329,14 @@ class ProfileEdit extends Component
             'employment' => $this->saveEmployment($profile, $strict),
             'documents' => $this->saveDocument($profile, $strict),
         };
+
+        if (! $submitted) {
+            // Replaced or removed files are deleted for good once the new version is saved.
+            $profile->refresh()->pruneFiles($before);
+            if ($profile->submitted_at) {
+                \App\Models\AuditLog::record('Profile edited by HR', 'Employee', $this->employee->employee_code.' '.$this->employee->display_name, ['section' => EmployeeProfile::SECTIONS[$this->tab]]);
+            }
+        }
 
         if ($advance) {
             $order = ['personal', 'education', 'employment', 'documents'];
@@ -390,7 +410,7 @@ class ProfileEdit extends Component
         ]);
         $rows = self::normaliseRows($this->education, self::EDU_ROW);
         $saved = self::normaliseRows($profile->education, self::EDU_ROW);
-        if ($profile->submitted_at) {
+        if ($this->needsReview($profile)) {
             $this->queueRequest([[
                 'key' => 'education', 'label' => 'Education',
                 'current' => $this->summarise($saved, 'institution', 'degree'),
@@ -427,7 +447,7 @@ class ProfileEdit extends Component
         ]);
         $rows = self::normaliseRows($this->employment, self::EMP_ROW);
         $saved = self::normaliseRows($profile->employment, self::EMP_ROW);
-        if ($profile->submitted_at) {
+        if ($this->needsReview($profile)) {
             $this->queueRequest([[
                 'key' => 'employment', 'label' => 'Employment History',
                 'current' => $this->summarise($saved, 'title', 'company'),
@@ -460,7 +480,7 @@ class ProfileEdit extends Component
 
         $attachments = self::normaliseAttachments($this->attachments);
 
-        if ($profile->submitted_at) {
+        if ($this->needsReview($profile)) {
             $changes = [];
             $typeOrNumber = $this->idType !== (string) $profile->id_document_type || $this->idNumber !== (string) $profile->id_document_number;
             if ($this->idDocument || $typeOrNumber) {
@@ -548,6 +568,54 @@ class ProfileEdit extends Component
         session()->flash('status', 'Change request sent to HR for review.');
     }
 
+    /** Last step: save the Documents tab and submit the whole profile in one go. */
+    public function saveAndSubmit()
+    {
+        $this->persist(true, false);
+
+        return $this->submitProfile();
+    }
+
+    /** The first submission is one review item for HR covering everything the employee entered. */
+    private function sendInitialReview(EmployeeProfile $profile): void
+    {
+        $item = fn (string $key, string $label, string $requested, $payload = null) => array_filter([
+            'key' => $key, 'label' => $label, 'current' => $payload === null ? '' : 'None', 'requested' => $requested,
+            'payload' => $payload, 'decision' => 'pending', 'initial' => true,
+        ], fn ($v) => $v !== null);
+
+        $changes = [];
+        foreach (config('profile.sections') as $section => $fields) {
+            foreach ($fields as $key => [$label]) {
+                $value = trim((string) ($profile->data[$key] ?? ''));
+                if ($value !== '') {
+                    $changes[] = $item($key, "$section / $label", $value);
+                }
+            }
+        }
+        if ($rows = self::normaliseRows($profile->education, self::EDU_ROW)) {
+            $changes[] = $item('education', 'Education', $this->summarise($rows, 'institution', 'degree'), $rows);
+        }
+        if ($rows = self::normaliseRows($profile->employment, self::EMP_ROW)) {
+            $changes[] = $item('employment', 'Employment History', $this->summarise($rows, 'title', 'company'), $rows);
+        }
+        if ($profile->id_document_path || $profile->id_document_number) {
+            $changes[] = $item('id_document', 'Documents / NID or passport',
+                trim($profile->id_document_type.' '.$profile->id_document_number.($profile->id_document_name ? ' · '.$profile->id_document_name : '')),
+                array_filter(['type' => $profile->id_document_type, 'number' => $profile->id_document_number, 'path' => $profile->id_document_path, 'name' => $profile->id_document_name]));
+        }
+        $attachments = self::normaliseAttachments($profile->attachments);
+        if (array_filter($attachments)) {
+            $changes[] = $item('attachments', 'Documents / Résumé, proof of address and other files', $this->summariseAttachments($attachments), $attachments);
+        }
+
+        if ($changes) {
+            ProfileChangeRequest::create([
+                'employee_id' => $this->employee->id, 'reason' => 'New profile submitted for HR verification.', 'changes' => $changes,
+            ]);
+        }
+    }
+
     public function submitProfile()
     {
         $profile = $this->profile();
@@ -564,8 +632,11 @@ class ProfileEdit extends Component
         }
 
         $profile->update(['submitted_at' => now()]);
+        if ($this->isSelf()) {
+            $this->sendInitialReview($profile);
+        }
         \App\Models\AuditLog::record('Profile submission', 'Employee', $this->employee->employee_code.' '.$this->employee->display_name, ['status' => ['from' => 'Draft', 'to' => 'Submitted']]);
-        session()->flash('status', 'Profile submitted. Further changes need HR approval.');
+        session()->flash('status', $this->isSelf() ? 'Profile submitted. HR has been notified to review it; later changes also need HR approval.' : 'Profile marked as submitted.');
 
         return $this->redirectRoute('employees.show', $this->employee, navigate: true);
     }
@@ -577,7 +648,10 @@ class ProfileEdit extends Component
         return view('livewire.profile-edit', [
             'profile' => $profile,
             'sections' => config('profile.sections'),
-            'submitted' => (bool) $profile->submitted_at,
+            'submitted' => $this->needsReview($profile),
+            'everSubmitted' => (bool) $profile->submitted_at,
+            'isSelf' => $this->isSelf(),
+            'pendingRequests' => $this->employee->changeRequests()->where('status', 'pending')->count(),
             'formTab' => in_array($this->tab, self::FORM_TABS, true),
         ] + $this->profilePageData($this->employee));
     }

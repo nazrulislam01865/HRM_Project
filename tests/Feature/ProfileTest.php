@@ -232,3 +232,47 @@ test('every education field must be filled in to save the tab, but a draft may b
     $c->call('saveDraft')->assertHasNoErrors();
     expect($employee->fresh()->profile->isSectionSaved('education'))->toBeFalse();
 });
+test('submitting a profile sends HR one review item and a notification; rejecting part removes it', function () use ($personal) {
+    Storage::fake('local');
+    $company = Company::create(['name' => 'A', 'code' => 'A']);
+    $me = makeUser($company, ['profile.self']);
+    $employee = employeeFor($me, $company);
+    $hr = makeUser($company, ['profile-changes.review']);
+    test()->actingAs($me);
+
+    $c = Livewire::test(ProfileEdit::class, ['employee' => $employee]);
+    $c->set('data', $personal + array_fill_keys(array_keys(array_merge(...array_values(config('profile.sections')))), ''))->call('saveAndContinue');
+    $c->call('saveAndContinue')->call('saveAndContinue')->assertSet('tab', 'documents')->assertSee('Save and submit for review');
+    $c->set('idType', 'NID')->set('idNumber', '123')
+        ->set('idDocument', Illuminate\Http\UploadedFile::fake()->create('id.pdf', 50, 'application/pdf'))
+        ->call('saveAndSubmit')->assertHasNoErrors();
+
+    $request = ProfileChangeRequest::firstOrFail();
+    expect($request->status)->toBe('pending')
+        ->and(collect($request->changes)->pluck('key'))->toContain('personal_email', 'id_document')
+        ->and($hr->notifications()->count())->toBe(1);
+
+    test()->actingAs($hr);
+    $idPath = $employee->fresh()->profile->id_document_path;
+    Livewire::test(ProfileChangeReview::class)->set('selected', [$request->id => ['id_document']])
+        ->call('startReject', $request->id)->set("comment.{$request->id}", 'Blurry scan')->call('decide', $request->id, 'rejected');
+    $profile = $employee->fresh()->profile;
+    expect($profile->id_document_path)->toBeNull()->and($profile->data['personal_email'])->toBe('li@example.org');
+    Storage::disk('local')->assertMissing($idPath);
+});
+
+test('a replaced ID file is deleted once the new one is saved', function () {
+    Storage::fake('local');
+    $company = Company::create(['name' => 'A', 'code' => 'A']);
+    $me = makeUser($company, ['profile.self']);
+    $employee = employeeFor($me, $company);
+    Storage::disk('local')->put('id-documents/old.pdf', 'x');
+    $employee->profileRecord()->update(['id_document_type' => 'NID', 'id_document_number' => '1', 'id_document_path' => 'id-documents/old.pdf', 'id_document_name' => 'old.pdf']);
+    test()->actingAs($me);
+
+    Livewire::test(ProfileEdit::class, ['employee' => $employee->fresh()])->call('setTab', 'documents')
+        ->set('idDocument', Illuminate\Http\UploadedFile::fake()->create('new.jpg', 50, 'image/jpeg'))
+        ->assertSee('will be replaced by')->call('saveDraft')->assertHasNoErrors();
+    expect($employee->fresh()->profile->id_document_name)->toBe('new.jpg');
+    Storage::disk('local')->assertMissing('id-documents/old.pdf');
+});

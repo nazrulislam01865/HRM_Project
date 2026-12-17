@@ -369,3 +369,76 @@ test('a signed document cannot be moved to draft or revoked', function () {
 
     Livewire::test(App\Livewire\DocumentTracking::class)->call('moveToDraft', $doc->id)->assertNotFound();
 });
+
+test('library assign modal assigns several templates to one employee', function () {
+    $company = Company::create(['name' => 'A', 'code' => 'A']);
+    $employee = employeeFor(makeUser($company, ['profile.self']), $company);
+    $nda = makeTemplate($company, 'NDA');
+    $policy = makeTemplate($company, 'Policy');
+    $needsSalary = HrDocument::withoutGlobalScopes()->create(['company_id' => $company->id, 'title' => 'Offer', 'category' => 'Offer letter', 'version' => '1.0', 'source' => 'text', 'content' => 'Pay {{offered_salary}}']);
+    test()->actingAs(makeUser($company, ['documents.manage']));
+
+    $c = Livewire::test(\App\Livewire\DocumentLibrary::class)->call('openAssign', $nda->id)->assertSet('assignIds', [(string) $nda->id]);
+    $c->set('assignIds', [(string) $nda->id, (string) $needsSalary->id])->set('assignEmployeeId', $employee->id)->call('assignDocuments')->assertHasErrors('assignIds');
+    expect(EmployeeDocument::count())->toBe(0);
+
+    $c->set('assignIds', [(string) $nda->id, (string) $policy->id])->call('assignDocuments')->assertHasNoErrors()->assertRedirect(route('documents.tracking'));
+    expect(EmployeeDocument::where('employee_id', $employee->id)->pluck('title')->sort()->values()->all())->toBe(['NDA', 'Policy'])
+        ->and(EmployeeDocument::first()->due_at->toDateString())->toBe(now()->addDays(7)->toDateString());
+});
+
+test('create new version copies a template as a draft with the next version', function () {
+    $company = Company::create(['name' => 'A', 'code' => 'A']);
+    $doc = makeTemplate($company, 'NDA');
+    $doc->update(['version' => '1.3']);
+    test()->actingAs(makeUser($company, ['documents.manage']));
+
+    Livewire::test(\App\Livewire\DocumentLibrary::class)->call('createVersion', $doc->id);
+    $copy = HrDocument::where('id', '!=', $doc->id)->first();
+    expect($copy->version)->toBe('1.4')->and($copy->status)->toBe('draft')->and($doc->fresh()->version)->toBe('1.3');
+    expect(\App\Livewire\DocumentLibrary::nextVersion('2'))->toBe('3')->and(\App\Livewire\DocumentLibrary::nextVersion('v1.0'))->toBe('v1.1');
+});
+
+test('merge word template fills placeholders by hand or from excel and assigns the files', function () {
+    \Illuminate\Support\Facades\Storage::fake('local');
+    $company = Company::create(['name' => 'A', 'code' => 'A']);
+    $first = employeeFor(makeUser($company, ['profile.self']), $company);
+    $second = employeeFor(makeUser($company, ['profile.self']), $company, 'EMP-002');
+    test()->actingAs(makeUser($company, ['documents.manage']));
+
+    $docx = \App\Support\DocxWriter::make('A | OFFER', 'Offer', '<p>Dear {{employee_name}},</p><p>Salary: {{ offered_salary }}</p>');
+    $word = fn () => \Illuminate\Http\UploadedFile::fake()->createWithContent('offer-letter.docx', $docx);
+
+    $c = Livewire::test(\App\Livewire\DocumentMerge::class)->call('show')->set('wordFile', $word())
+        ->assertSet('keys', ['employee_name', 'offered_salary'])->assertSet('title', 'Offer Letter');
+    $c->set('employeeId', $first->id)->assertSet('values.employee_name', $first->display_name)
+        ->call('assignGenerated')->assertHasErrors('values.offered_salary');
+    $c->set('values.offered_salary', '30000')->call('generatePreview')->assertSee('Salary: 30000')
+        ->set('category', 'Offer letter')->call('assignGenerated')->assertHasNoErrors();
+
+    $assignment = EmployeeDocument::where('employee_id', $first->id)->firstOrFail();
+    $zip = new ZipArchive;
+    $tmp = tempnam(sys_get_temp_dir(), 't');
+    file_put_contents($tmp, \Illuminate\Support\Facades\Storage::disk('local')->get($assignment->file_path));
+    $zip->open($tmp);
+    $xml = $zip->getFromName('word/document.xml');
+    $zip->close();
+    expect($xml)->toContain('Dear '.$first->display_name)->toContain('Salary: 30000')->not->toContain('{{')
+        ->and($assignment->source)->toBe('file')->and($assignment->values['offered_salary'])->toBe('30000');
+
+    $xlsx = \App\Support\SimpleXlsx::write([['employee_code', 'offered_salary'], [$second->employee_code, '45000']]);
+    Livewire::test(\App\Livewire\DocumentMerge::class)->call('show')->set('wordFile', $word())->set('mode', 'excel')
+        ->set('excelFile', \Illuminate\Http\UploadedFile::fake()->createWithContent('data.xlsx', $xlsx))->assertHasNoErrors()
+        ->call('generatePreview')->assertSee('Salary: 45000')->set('category', 'Offer letter')->call('assignGenerated')->assertHasNoErrors();
+    expect(EmployeeDocument::where('employee_id', $second->id)->first()->values['offered_salary'])->toBe('45000');
+
+    $bad = \App\Support\SimpleXlsx::write([['employee_code', 'offered_salary'], ['NOPE-1', '1']]);
+    Livewire::test(\App\Livewire\DocumentMerge::class)->call('show')->set('wordFile', $word())->set('mode', 'excel')
+        ->set('excelFile', \Illuminate\Http\UploadedFile::fake()->createWithContent('data.xlsx', $bad))->assertHasErrors('excelFile');
+});
+
+test('current breadcrumb is shown in dark text', function () {
+    $company = Company::create(['name' => 'A', 'code' => 'A']);
+    test()->actingAs(makeUser($company, ['documents.manage']))->get(route('documents'))
+        ->assertSee('<span  class="font-semibold text-slate-900" aria-current="page" >HR Document Library</span>', false);
+});

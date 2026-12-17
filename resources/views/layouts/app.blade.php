@@ -93,11 +93,17 @@
             <nav class="sidebar-scroll flex-1 space-y-1 overflow-y-auto px-3 pb-3" aria-label="Main"
                  x-init="$el.scrollTop = Number(sessionStorage.getItem('nav:scroll')) || 0"
                  @scroll.debounce.50ms="sessionStorage.setItem('nav:scroll', $el.scrollTop)">
+                @php
+                    // Your own profile pages (view / edit) belong to "My profile".
+                    $routeEmployee = request()->route('employee');
+                    $ownProfile = request()->routeIs('employees.show', 'employees.edit') && $routeEmployee instanceof \App\Models\Employee && $routeEmployee->user_id === $user->id;
+                    $routesOf = fn ($i) => collect($i['children'] ?? [])->flatMap(fn ($c) => [$c[1], ...($c[2] ?? [])])->push($i[1])->all();
+                    $isActive = fn ($i) => $i[1] === 'my-profile' && $ownProfile ? true : (! ($ownProfile && $i[1] === 'employees') && request()->routeIs(...$routesOf($i)));
+                @endphp
                 @foreach ($groups as $group)
                     @php
                         $items = collect($group['items'])->filter(fn ($i) => $i[2] === '' || $user->can($i[2]));
-                        $routesOf = fn ($i) => collect($i['children'] ?? [])->flatMap(fn ($c) => [$c[1], ...($c[2] ?? [])])->push($i[1])->all();
-                        $current = $items->contains(fn ($i) => request()->routeIs(...$routesOf($i)));
+                        $current = $items->contains(fn ($i) => $isActive($i));
                     @endphp
                     @php $slug = \Illuminate\Support\Str::slug($group['label']); $open = $current || ($_COOKIE['nav_g_'.$slug] ?? '') === '1'; @endphp
                     @if ($items->isNotEmpty())
@@ -114,7 +120,7 @@
                             <div x-show="g" data-nav-label @unless ($open) x-cloak @endunless class="mt-1 space-y-0.5 pb-2 pl-5">
                                 @php $section = null; @endphp
                                 @foreach ($items as $item)
-                                    @php $active = empty($item['children']) && request()->routeIs($item[1]); @endphp
+                                    @php $active = empty($item['children']) && $isActive($item); @endphp
                                     @if (($item[3] ?? null) && $item[3] !== $section)
                                         @php $section = $item[3]; @endphp
                                         <p class="mt-3 mb-1 flex items-center gap-2 px-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">

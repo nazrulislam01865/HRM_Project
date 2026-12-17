@@ -166,7 +166,7 @@ class DocumentService
      * Assign a template to an employee: snapshot the filled text, notify them in the app and by email.
      *
      * @param  array<string, string>|null  $values  null = fill from the employee record only
-     * @param  array{status?: string, due_at?: ?string, requires_signature?: bool, remind_before_due?: bool, is_html?: bool}  $options
+     * @param  array{status?: string, due_at?: ?string, requires_signature?: bool, remind_before_due?: bool, is_html?: bool, file_path?: string, file_name?: string, values?: array}  $options
      * @return array{0: ?EmployeeDocument, 1: bool} the assignment (null if it was already sent) and whether the email was sent
      */
     public function assign(HrDocument $template, Employee $employee, ?array $values = null, ?string $text = null, array $options = []): array
@@ -185,7 +185,8 @@ class DocumentService
         $attributes = [
             'company_id' => $employee->company_id, 'title' => $template->title, 'version' => $template->version,
             'status' => $status, 'source' => $template->source, 'content' => $content, 'is_html' => $isHtml,
-            'values' => $filled ?: null, 'file_path' => $template->file_path, 'file_name' => $template->file_name,
+            'values' => ($options['values'] ?? null) ?: ($filled ?: null),
+            'file_path' => $options['file_path'] ?? $template->file_path, 'file_name' => $options['file_name'] ?? $template->file_name,
             'assigned_at' => now(), 'due_at' => $options['due_at'] ?? null,
             'requires_signature' => $options['requires_signature'] ?? true,
             'remind_before_due' => $options['remind_before_due'] ?? false,

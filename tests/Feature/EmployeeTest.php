@@ -219,3 +219,13 @@ test('documents ticked while adding an employee are sent to them, and the messag
     expect($employee->documents()->pluck('title')->sort()->values()->all())->toBe(['Handbook', 'NDA'])
         ->and(session('status'))->toContain('2 documents sent for acknowledgment: Handbook, NDA');
 });
+test('office city is chosen from the cities of the work country', function () {
+    $company = Company::create(['name' => 'A', 'code' => 'A']);
+    test()->actingAs(makeUser($company, ['employees.manage']));
+
+    $c = Livewire::test(\App\Livewire\EmployeeForm::class)->set('workCountry', 'Bangladesh')
+        ->assertSee('Chattogram')->assertDontSee('Shanghai')->set('officeCity', 'Dhaka')
+        ->set('workCountry', 'China')->assertSet('officeCity', '')->assertSee('Shanghai')
+        ->set('officeCity', 'Dhaka')->call('save')->assertHasErrors('officeCity');
+    $c->set('workCountry', 'Other')->set('officeCity', 'Doha')->call('save')->assertHasNoErrors('officeCity');
+});

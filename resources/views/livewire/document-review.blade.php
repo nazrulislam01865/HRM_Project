@@ -16,7 +16,7 @@
         <a href="{{ route('dashboard') }}" wire:navigate class="hover:underline">Home</a>
         <span class="mx-1">/</span><a href="{{ route('employees.show', $employee) }}" wire:navigate class="hover:underline">{{ $isOwner ? 'My Profile' : $employee->display_name }}</a>
         <span class="mx-1">/</span><a href="{{ route('employees.show', ['employee' => $employee->id, 'tab' => 'hrdocs']) }}" wire:navigate class="hover:underline">HR Documents</a>
-        <span class="mx-1">/</span><span class="font-medium text-slate-700">{{ $canSign ? 'Review & '.$verb : 'View' }}</span>
+        <span class="mx-1">/</span><span class="font-semibold text-slate-900" aria-current="page">{{ $canSign ? 'Review & '.$verb : 'View' }}</span>
     </nav>
     <div class="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div class="flex flex-wrap items-center gap-3">

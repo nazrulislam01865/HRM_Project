@@ -84,7 +84,7 @@
             </div>
             <div>
                 <label class="label">Work country <span class="text-red-600">*</span></label>
-                <select wire:model="workCountry" class="input">
+                <select wire:model.live="workCountry" class="input">
                     <option value="">Select country</option>
                     @foreach ($countries as $country) <option>{{ $country }}</option> @endforeach
                 </select>
@@ -93,7 +93,15 @@
 
             <div>
                 <label class="label">Office city <span class="text-red-600">*</span></label>
-                <input wire:model="officeCity" class="input">
+                @php $cityOptions = \App\Models\Employee::citiesFor($workCountry); @endphp
+                @if ($cityOptions)
+                    <select wire:model="officeCity" class="input" wire:key="city-{{ $workCountry }}">
+                        <option value="">Select city</option>
+                        @foreach ($cityOptions as $city) <option>{{ $city }}</option> @endforeach
+                    </select>
+                @else
+                    <input wire:model="officeCity" class="input" @disabled($workCountry === '') placeholder="{{ $workCountry === '' ? 'Choose the work country first' : 'Type the city' }}">
+                @endif
                 @error('officeCity') <p class="error">{{ $message }}</p> @enderror
             </div>
             <div>

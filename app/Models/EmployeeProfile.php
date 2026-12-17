@@ -69,6 +69,28 @@ class EmployeeProfile extends Model
         return $files;
     }
 
+    /**
+     * Delete stored files that were in $before but are no longer used: not on the profile and not
+     * in a change request still waiting for HR. Call after the profile has been saved.
+     *
+     * @param  array<int, string>  $before  paths that may now be unused
+     */
+    public function pruneFiles(array $before): void
+    {
+        $keep = array_keys($this->files());
+        $pending = ProfileChangeRequest::withoutGlobalScopes()->where('employee_id', $this->employee_id)->where('status', 'pending')->get();
+        foreach ($pending as $request) {
+            foreach ($request->changes as $change) {
+                if (($change['decision'] ?? '') === 'pending') {
+                    $keep = [...$keep, ...array_keys(self::filesIn($change['payload'] ?? null))];
+                }
+            }
+        }
+        foreach (array_diff(array_unique($before), $keep) as $path) {
+            \Illuminate\Support\Facades\Storage::disk('local')->delete($path);
+        }
+    }
+
     protected $fillable = [
         'company_id', 'employee_id', 'data', 'education', 'employment',
         'id_document_path', 'id_document_name', 'id_document_type', 'id_document_number', 'attachments',

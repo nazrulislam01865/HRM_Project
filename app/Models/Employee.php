@@ -15,6 +15,21 @@ class Employee extends Model
 
     public const COUNTRIES = ['Bangladesh', 'China', 'India', 'United States', 'United Kingdom', 'Other'];
 
+    /** Office cities offered for each work country. "Other" has no list: the city is typed in. */
+    public const CITIES = [
+        'Bangladesh' => ['Dhaka', 'Chattogram', 'Gazipur', 'Narayanganj', 'Khulna', 'Rajshahi', 'Sylhet', 'Barishal', 'Rangpur', 'Mymensingh', 'Cumilla'],
+        'China' => ['Beijing', 'Shanghai', 'Guangzhou', 'Shenzhen', 'Hangzhou', 'Chengdu', 'Nanjing', 'Wuhan', "Xi'an", 'Tianjin'],
+        'India' => ['Bengaluru', 'Mumbai', 'Delhi', 'Gurugram', 'Noida', 'Hyderabad', 'Chennai', 'Pune', 'Kolkata', 'Ahmedabad'],
+        'United States' => ['New York', 'San Francisco', 'Seattle', 'Los Angeles', 'Chicago', 'Austin', 'Boston', 'Washington, D.C.', 'Dallas', 'Atlanta'],
+        'United Kingdom' => ['London', 'Manchester', 'Birmingham', 'Edinburgh', 'Glasgow', 'Leeds', 'Bristol', 'Liverpool', 'Cambridge', 'Oxford'],
+    ];
+
+    /** @return array<int, string> cities for a country, or [] when the city is typed freely */
+    public static function citiesFor(?string $country): array
+    {
+        return self::CITIES[$country] ?? [];
+    }
+
     public const EMPLOYMENT_TYPES = ['Probation', 'Permanent', 'Intern'];
 
     public const ARRANGEMENTS = ['Office', 'Hybrid', 'Remote'];

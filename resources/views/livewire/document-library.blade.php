@@ -1,10 +1,11 @@
 <div>
     <x-page-header title="Document Library" subtitle="Create, manage, and version company document templates, agreements, and policies." :crumbs="['Employee Onboarding & Profile', 'HR Document Library']">
+        <button type="button" x-on:click="$dispatch('open-merge')" class="btn">Merge Word Template</button>
         <a href="{{ route('documents.create') }}" wire:navigate class="btn-primary">
             <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
-            Create Template
+            Add Template
         </a>
-        <a href="{{ route('documents.assign') }}" wire:navigate class="btn">Assign Document</a>
+        <button type="button" wire:click="openAssign" class="btn">Assign Template</button>
         <a href="{{ route('documents.tracking') }}" wire:navigate class="btn">Assignments &amp; Tracking</a>
     </x-page-header>
 
@@ -77,16 +78,11 @@
                                 <div class="flex items-center justify-end gap-1">
                                     <a href="{{ route('documents.edit', $doc) }}" wire:navigate class="btn px-2.5 py-1 text-xs">Edit</a>
                                     @if ($label === 'Active')
-                                        <a href="{{ route('documents.assign', ['template' => $doc->id]) }}" wire:navigate class="btn px-2.5 py-1 text-xs">Assign</a>
+                                        <button type="button" wire:click="openAssign({{ $doc->id }})" class="btn px-2.5 py-1 text-xs">Assign</button>
                                     @endif
-                                    <button type="button" wire:click="view({{ $doc->id }})" class="btn px-2.5 py-1 text-xs">View</button>
                                     <x-actions-menu :label="'More actions for '.$doc->title">
-                                        <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="download({{ $doc->id }}, 'pdf')">Download PDF</button>
-                                        @if ($doc->source === 'text')
-                                            <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="download({{ $doc->id }}, 'docx')">Download DOCX</button>
-                                        @endif
-                                        <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="duplicate({{ $doc->id }})">Duplicate</button>
-                                        <a href="{{ route('documents.tracking', ['search' => $doc->title]) }}" wire:navigate role="menuitem" tabindex="-1" class="menu-item">View assignments</a>
+                                        <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="view({{ $doc->id }})">Preview</button>
+                                        <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="createVersion({{ $doc->id }})">Create New Version</button>
                                         <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="toggleArchive({{ $doc->id }})">{{ $doc->archived_at ? 'Restore' : 'Archive' }}</button>
                                     </x-actions-menu>
                                 </div>
@@ -124,9 +120,58 @@
                 <button type="button" wire:click="download({{ $viewing->id }}, 'pdf')" class="btn">Download</button>
                 <a href="{{ route('documents.edit', $viewing) }}" wire:navigate class="btn">Edit</a>
                 @if ($viewing->statusLabel() === 'Active')
-                    <a href="{{ route('documents.assign', ['template' => $viewing->id]) }}" wire:navigate class="btn-primary">Assign</a>
+                    <button type="button" wire:click="openAssign({{ $viewing->id }})" class="btn-primary">Assign</button>
                 @endif
             </div>
         </x-modal>
     @endif
+    @if ($assigning)
+        <x-modal title="Assign Documents" close="closeAssign" size="max-w-xl">
+            <form wire:submit="assignDocuments" x-data="{ ids: $wire.$entangle('assignIds') }">
+                <div class="space-y-4 px-6 py-5">
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <div>
+                            <label class="label" for="assign-employee">Employee *</label>
+                            <select id="assign-employee" wire:model="assignEmployeeId" class="input">
+                                <option value="">Select employee…</option>
+                                @foreach ($assignEmployees as $e)<option value="{{ $e->id }}">{{ $e->display_name }} · {{ $e->employee_code }}</option>@endforeach
+                            </select>
+                            @error('assignEmployeeId')<p class="error">{{ $message }}</p>@enderror
+                        </div>
+                        <div>
+                            <label class="label" for="assign-due">Due Date *</label>
+                            <input id="assign-due" type="date" wire:model="assignDue" min="{{ now()->toDateString() }}" class="input">
+                            @error('assignDue')<p class="error">{{ $message }}</p>@enderror
+                        </div>
+                    </div>
+                    <fieldset>
+                        <legend class="label">Select templates</legend>
+                        <div class="max-h-72 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
+                            @forelse ($assignTemplates as $t)
+                                <label wire:key="assign-tpl-{{ $t->id }}" class="relative flex cursor-pointer items-center gap-3 px-3 py-2 text-sm hover:bg-slate-50">
+                                    <input type="checkbox" value="{{ $t->id }}" x-model="ids">
+                                    <span class="flex-1 text-slate-800">{{ $t->title }}</span>
+                                    <span class="text-xs text-slate-500">v{{ $t->version }}</span>
+                                </label>
+                            @empty
+                                <p class="px-3 py-4 text-sm text-slate-500">No published templates yet.</p>
+                            @endforelse
+                        </div>
+                        <p class="mt-1 text-sm text-slate-500"><span x-text="ids.length"></span> selected</p>
+                        @error('assignIds')<p class="error">{{ $message }}</p>@enderror
+                        @error('assignIds.*')<p class="error">{{ $message }}</p>@enderror
+                    </fieldset>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-6 py-4">
+                    <a href="{{ route('documents.assign', count($assignIds) === 1 ? ['template' => $assignIds[0]] : []) }}" wire:navigate class="text-sm text-brand hover:underline">Fill in values / assign to many</a>
+                    <div class="flex gap-2">
+                        <button type="button" wire:click="closeAssign" class="btn">Cancel</button>
+                        <button type="submit" wire:loading.attr="disabled" class="btn-primary">Assign Documents</button>
+                    </div>
+                </div>
+            </form>
+        </x-modal>
+    @endif
+
+    <livewire:document-merge />
 </div>

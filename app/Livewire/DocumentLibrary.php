@@ -9,6 +9,8 @@ use App\Models\HrDocument;
 use App\Services\DocumentService;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -36,6 +38,16 @@ class DocumentLibrary extends Component
     public bool $showArchived = false;
 
     public ?int $viewingId = null;
+
+    /** Assign Documents modal: one employee, a due date and any number of published templates. */
+    public bool $assigning = false;
+
+    public ?int $assignEmployeeId = null;
+
+    public string $assignDue = '';
+
+    /** @var array<int, int|string> */
+    public array $assignIds = [];
 
     public function updated(string $property): void
     {
@@ -65,6 +77,91 @@ class DocumentLibrary extends Component
         $doc = HrDocument::findOrFail($id);
         $doc->update(['archived_at' => $doc->archived_at ? null : now()]);
         AuditLog::record($doc->archived_at ? 'Template archived' : 'Template restored', 'HrDocument', $doc->title);
+    }
+
+    public function openAssign(?int $templateId = null): void
+    {
+        $this->resetErrorBag();
+        $this->assigning = true;
+        $this->assignEmployeeId = null;
+        $this->assignDue = now()->addDays(7)->toDateString();
+        $this->assignIds = $templateId ? [(string) $templateId] : [];
+        $this->viewingId = null;
+    }
+
+    public function closeAssign(): void
+    {
+        $this->assigning = false;
+        $this->resetErrorBag();
+    }
+
+    public function assignDocuments()
+    {
+        $companyId = auth()->user()->company_id;
+        $this->validate([
+            'assignEmployeeId' => ['required', Rule::exists('employees', 'id')->where('company_id', $companyId)],
+            'assignDue' => ['required', 'date', 'after_or_equal:today'],
+            'assignIds' => ['required', 'array', 'min:1'],
+            'assignIds.*' => [Rule::exists('hr_documents', 'id')->where('company_id', $companyId)->whereNull('archived_at')->where('status', 'active')],
+        ], [
+            'assignEmployeeId.required' => 'Choose an employee.',
+            'assignIds.required' => 'Select at least one template.',
+            'assignIds.min' => 'Select at least one template.',
+            'assignIds.*.exists' => 'One of the selected templates is no longer published.',
+            'assignDue.after_or_equal' => 'The due date cannot be in the past.',
+        ], ['assignDue' => 'due date']);
+
+        $service = app(DocumentService::class);
+        $employee = Employee::with('user')->findOrFail($this->assignEmployeeId);
+        $templates = HrDocument::whereIn('id', $this->assignIds)->orderBy('title')->get();
+
+        // Every variable has to come from the employee record here; others need the full assign page.
+        $missing = [];
+        foreach ($templates->where('source', 'text') as $t) {
+            $blank = array_keys(array_filter($service->defaults($employee, $service->keys($t->content)), fn ($v) => trim($v) === ''));
+            if ($blank) {
+                $missing[] = $t->title.' needs '.implode(', ', array_map([$service, 'label'], $blank));
+            }
+        }
+        if ($missing) {
+            throw ValidationException::withMessages(['assignIds' => implode('; ', $missing).'. These values are not on '.$employee->display_name.'’s record, so assign those templates with “Fill in values”.']);
+        }
+
+        $created = $skipped = $mailed = 0;
+        foreach ($templates as $t) {
+            [$assignment, $sent] = $service->assign($t, $employee, null, null, ['due_at' => $this->assignDue, 'remind_before_due' => true]);
+            $assignment ? $created++ : $skipped++;
+            $mailed += $sent ? 1 : 0;
+        }
+
+        session()->flash('status', "Assigned {$created} ".Str::plural('document', $created)." to {$employee->display_name}".($mailed ? ', email sent' : '').'.'
+            .($skipped ? " {$skipped} ".Str::plural('was', $skipped).' already assigned and skipped.' : ''));
+
+        return $this->redirectRoute('documents.tracking', navigate: true);
+    }
+
+    /** Copy a template as a draft with the next version number, then open it for editing. */
+    public function createVersion(int $id)
+    {
+        $doc = HrDocument::findOrFail($id);
+        $copy = $doc->replicate(['archived_at']);
+        $copy->version = self::nextVersion($doc->version);
+        $copy->status = 'draft';
+        $copy->updated_by = auth()->id();
+        $copy->save();
+        AuditLog::record('Template version created', 'HrDocument', $copy->title.' v'.$copy->version);
+        session()->flash('status', "Draft v{$copy->version} of “{$copy->title}” created. Publish it when it's ready; v{$doc->version} stays as it is until you archive it.");
+
+        return $this->redirectRoute('documents.edit', $copy, navigate: true);
+    }
+
+    public static function nextVersion(string $version): string
+    {
+        if (preg_match('/^(.*?)(\d+)$/', trim($version), $m)) {
+            return $m[1].((int) $m[2] + 1);
+        }
+
+        return trim($version).'.1';
     }
 
     public function duplicate(int $id)
@@ -135,6 +232,8 @@ class DocumentLibrary extends Component
             'categories' => DocumentCategory::activeNames(),
             'employeeTotal' => $employeeTotal,
             'viewing' => $this->viewingId ? HrDocument::find($this->viewingId) : null,
+            'assignEmployees' => $this->assigning ? Employee::orderBy('display_name')->get(['id', 'display_name', 'employee_code']) : collect(),
+            'assignTemplates' => $this->assigning ? HrDocument::whereNull('archived_at')->where('status', 'active')->orderBy('title')->get(['id', 'title', 'version', 'category']) : collect(),
         ]);
     }
 }

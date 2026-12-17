@@ -140,6 +140,9 @@ class EmployeeForm extends Component
     /** Check names and the work email as soon as the field is left, not only on save. */
     public function updated(string $property): void
     {
+        if ($property === 'workCountry' && ($cities = Employee::citiesFor($this->workCountry)) && ! in_array($this->officeCity, $cities, true)) {
+            $this->officeCity = ''; // the old city belongs to another country
+        }
         $rules = [
             'firstName' => ['required', 'string', 'max:100', new PersonName],
             'lastName' => ['required', 'string', 'max:100', new PersonName],
@@ -180,7 +183,7 @@ class EmployeeForm extends Component
             ],
             'joinDate' => 'required|date',
             'workCountry' => ['required', Rule::in(Employee::COUNTRIES)],
-            'officeCity' => 'required|string|max:100',
+            'officeCity' => ['required', 'string', 'max:100', ...(Employee::citiesFor($this->workCountry) ? [Rule::in(Employee::citiesFor($this->workCountry))] : [])],
             'employmentType' => ['required', Rule::in(Employee::EMPLOYMENT_TYPES)],
             'reportingManagerId' => [
                 'nullable',

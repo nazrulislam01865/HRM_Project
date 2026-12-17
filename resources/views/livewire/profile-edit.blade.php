@@ -19,8 +19,27 @@
 
     @include('livewire.partials.profile.header', ['mode' => 'edit'])
 
-    @if ($submitted && $formTab)
-        <div class="mb-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">Your profile is submitted. Every change (personal details, education, employment and documents) is sent to HR for approval and needs a reason.</div>
+    @php
+        $order = ['personal', 'education', 'employment', 'documents'];
+        $stepNo = array_search($tab, $order, true);
+        $isLast = $tab === 'documents';
+    @endphp
+    @if ($formTab)
+        @if ($submitted)
+            <div class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-800">
+                <span>Your profile is submitted. Changes on this tab are sent to HR for approval with a short reason; your record updates once HR approves.</span>
+                @if ($pendingRequests)
+                    <button type="button" wire:click="setTab('history')" class="font-medium underline">{{ $pendingRequests }} {{ Str::plural('request', $pendingRequests) }} waiting for HR</button>
+                @endif
+            </div>
+        @elseif (! $isSelf)
+            <div class="mb-4 rounded-md border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm text-blue-800">You are editing {{ $employee->display_name }}’s profile as HR. Saved changes apply straight away and are recorded in the audit log.</div>
+        @else
+            <div class="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-600">
+                <span class="font-medium text-slate-800">Step {{ $stepNo + 1 }} of 4 · {{ \App\Models\EmployeeProfile::SECTIONS[$tab] }}</span>
+                <span>Fill each tab and save it. On the last tab, submit your profile to HR for review.</span>
+            </div>
+        @endif
     @endif
 
     @include('livewire.partials.profile.tabs', ['mode' => 'edit'])
@@ -199,7 +218,9 @@
                     <div class="{{ $row }} sm:items-start">
                         <span class="pt-1 text-sm font-medium text-slate-600">Copy of NID / passport <span class="text-red-600">*</span></span>
                         <div>
-                            @if ($profile->id_document_path)
+                            @if ($profile->id_document_path && $idDocument)
+                                <p class="mb-2 text-sm text-slate-600"><span class="text-slate-400 line-through">{{ $profile->id_document_name }}</span> will be replaced by <strong>{{ $idDocument->getClientOriginalName() }}</strong> {{ $submitted ? 'once HR approves it' : 'when you save' }}. The old file is then deleted.</p>
+                            @elseif ($profile->id_document_path)
                                 <p class="mb-2 text-sm">Current file: <a href="{{ route('employees.id-document', $employee) }}" class="text-[var(--brand)] underline">{{ $profile->id_document_name }}</a></p>
                             @else
                                 <p class="mb-2 text-sm text-amber-700">Missing · required</p>
@@ -263,13 +284,24 @@
         @endif
 
         <div class="flex flex-wrap items-center gap-2">
-            @unless ($submitted)<button type="button" wire:click="saveDraft" class="btn">Save tab as draft</button>@endunless
-            <button class="btn-primary">{{ $submitted ? 'Send change request' : 'Save and continue' }}</button>
-            @unless ($submitted)
-                <button type="button" wire:click="submitProfile" wire:confirm="Submit your profile? Later changes will need HR approval." class="btn border-[var(--brand)] text-[var(--brand)]">Submit Profile</button>
-            @endunless
+            @if ($submitted)
+                <button class="btn-primary" wire:loading.attr="disabled">Send change request to HR</button>
+            @elseif (! $isSelf || $everSubmitted)
+                <button class="btn-primary" wire:loading.attr="disabled">Save changes</button>
+            @else
+                @if ($stepNo > 0)
+                    <button type="button" wire:click="setTab('{{ $order[$stepNo - 1] }}')" class="btn">← Back</button>
+                @endif
+                <button type="button" wire:click="saveDraft" class="btn">Save draft</button>
+                @if ($isLast)
+                    <button type="button" wire:click="saveAndSubmit" wire:loading.attr="disabled" wire:confirm="Submit your profile to HR? After this, changes need HR approval." class="btn-primary">Save and submit for review</button>
+                @else
+                    <button class="btn-primary" wire:loading.attr="disabled">Save and continue →</button>
+                @endif
+            @endif
             <span class="text-xs text-slate-500">* Required to complete a section.</span>
         </div>
+        @error('submit') <p class="error mt-2">{{ $message }}</p> @enderror
     </form>
     @endif
 

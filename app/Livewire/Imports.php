@@ -88,6 +88,8 @@ class Imports extends Component
             }
             if ($r['office_city'] === '') {
                 $errors[] = 'Office city is required';
+            } elseif (($cities = Employee::citiesFor($r['work_country'])) && ! in_array($r['office_city'], $cities, true)) {
+                $errors[] = 'Office city for '.$r['work_country'].' must be one of: '.implode(', ', $cities);
             }
             if (! in_array($r['employment_type'], Employee::EMPLOYMENT_TYPES, true)) {
                 $errors[] = 'Employment type must be one of: '.implode(', ', Employee::EMPLOYMENT_TYPES);

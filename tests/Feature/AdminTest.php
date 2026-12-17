@@ -71,7 +71,7 @@ test('adding an employee can create a login and email the credentials', function
     Livewire::test(EmployeeForm::class)->set([
         'firstName' => 'New', 'lastName' => 'Hire', 'workPhone' => '+8801711111111', 'workEmail' => 'new.hire@example.com', 'departmentId' => $structure['department']->id,
         'positionId' => $structure['position']->id, 'joinDate' => now()->addDay()->toDateString(), 'workCountry' => \App\Models\Employee::COUNTRIES[0],
-        'officeCity' => 'X', 'createLogin' => true,
+        'officeCity' => 'Dhaka', 'createLogin' => true,
     ])->call('save')->assertHasNoErrors();
 
     $user = User::where('email', 'new.hire@example.com')->first();
@@ -85,7 +85,7 @@ test('import previews errors and only imports valid rows', function () {
     test()->actingAs(makeUser($company, ['imports.manage']));
 
     $csv = "name,work_email,department,position,join_date,work_country,office_city,employment_type\n"
-        .'Good One,good@example.com,'.$s['department']->name.','.$s['position']->name.',2026-01-05,'.\App\Models\Employee::COUNTRIES[0].",Town,".\App\Models\Employee::EMPLOYMENT_TYPES[0]."\n"
+        .'Good One,good@example.com,'.$s['department']->name.','.$s['position']->name.',2026-01-05,'.\App\Models\Employee::COUNTRIES[0].",Dhaka,".\App\Models\Employee::EMPLOYMENT_TYPES[0]."\n"
         .'Bad One,not-an-email,Nowhere,Nothing,05/01/2026,Atlantis,,Weird'."\n";
     $file = UploadedFile::fake()->createWithContent('people.csv', $csv);
 

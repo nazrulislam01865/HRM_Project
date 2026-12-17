@@ -2,6 +2,7 @@
 
 namespace App\Livewire;
 
+use App\Models\EmployeeProfile;
 use App\Models\ProfileChangeRequest;
 use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Facades\Storage;
@@ -122,6 +123,7 @@ class ProfileChangeReview extends Component
         $changes = $request->changes;
         $profile = $request->employee->profileRecord();
         $data = $profile->data ?? [];
+        $before = [...array_keys($profile->files()), ...collect($request->changes)->flatMap(fn ($c) => array_keys(EmployeeProfile::filesIn($c['payload'] ?? null)))->all()];
 
         foreach ($changes as &$change) {
             if ($change['decision'] === 'pending' && in_array($change['key'], $keys, true)) {
@@ -143,8 +145,15 @@ class ProfileChangeReview extends Component
                     };
                 } else {
                     $change['comment'] = $comment;
-                    if ($change['key'] === 'id_document' && ! empty($payload['path'])) {
-                        Storage::disk('local')->delete($payload['path']);
+                    if (! empty($change['initial'])) {
+                        // Part of a first submission: the rejected information is taken off the profile.
+                        match ($change['key']) {
+                            'education' => $profile->education = [],
+                            'employment' => $profile->employment = [],
+                            'id_document' => $profile->fill(['id_document_path' => null, 'id_document_name' => null, 'id_document_type' => null, 'id_document_number' => null]),
+                            'attachments' => $profile->attachments = [],
+                            default => $data[$change['key']] = '',
+                        };
                     }
                 }
             }
@@ -157,6 +166,10 @@ class ProfileChangeReview extends Component
 
         $profile->data = $data;
         $profile->save();
+        $request->changes = $changes;
+        $request->status = $status;
+        $request->save();
+        $profile->pruneFiles($before);
         \App\Models\AuditLog::record('Profile change '.$decision, 'Employee', $request->employee->employee_code.' '.$request->employee->display_name, ['fields' => $keys] + ($comment !== '' ? ['comment' => $comment] : []));
         $request->update([
             'changes' => $changes, 'status' => $status,

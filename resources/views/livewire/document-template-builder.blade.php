@@ -1,9 +1,7 @@
 <div x-data="templateEditor({ html: $wire.$entangle('content'), labels: @js($labels), title: $wire.$entangle('title'), company: @js(auth()->user()->company?->name ?? 'Company') })">
     <x-page-header :title="$templateId ? 'Edit Template' : 'Create New Template'" subtitle="Draft a document template, insert dynamic variables, and check it in the live Word preview."
                    :crumbs="['Employee Onboarding & Profile', 'HR Document Library', $templateId ? 'Edit Template' : 'Create Template']">
-        <button type="button" wire:click="saveDraft" wire:loading.attr="disabled" class="btn">Save Draft</button>
-        <a href="{{ route('documents') }}" wire:navigate class="btn">Cancel</a>
-        <button type="button" wire:click="publish" wire:loading.attr="disabled" class="btn-primary">Publish Template</button>
+        <button type="button" x-on:click="$dispatch('open-merge')" class="btn">Merge Word Template</button>
     </x-page-header>
 
     @if ($template)
@@ -92,6 +90,12 @@
                     @endif
                     <x-file-upload wire-model="attachment" accept=".pdf,.docx" hint="Emailed together with the document" />
                 </div>
+
+                <div class="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4">
+                    <button type="button" wire:click="saveDraft" wire:loading.attr="disabled" class="btn">Save Draft</button>
+                    <a href="{{ route('documents') }}" wire:navigate class="btn">Cancel</a>
+                    <button type="button" wire:click="publish" wire:loading.attr="disabled" class="btn-primary">{{ $templateId ? 'Publish Template' : 'Add Template' }}</button>
+                </div>
             </section>
         </div>
 
@@ -139,4 +143,5 @@
             </section>
         </div>
     </div>
+    <livewire:document-merge />
 </div>

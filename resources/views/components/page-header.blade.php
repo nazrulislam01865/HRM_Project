@@ -3,7 +3,7 @@
     <nav class="mb-2 text-sm text-slate-500">
         <a href="{{ route('dashboard') }}" wire:navigate class="hover:underline">Home</a>
         @foreach ($crumbs as $crumb)
-            <span class="mx-1">/</span><span>{{ $crumb }}</span>
+            <span class="mx-1">/</span><span @if ($loop->last) class="font-semibold text-slate-900" aria-current="page" @endif>{{ $crumb }}</span>
         @endforeach
     </nav>
     <div class="flex flex-wrap items-start justify-between gap-3">

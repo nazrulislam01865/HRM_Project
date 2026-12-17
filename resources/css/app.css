@@ -38,6 +38,8 @@
     .error { @apply mt-1 text-sm text-red-600; }
     .th { @apply px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500; }
     .td { @apply px-4 py-3 text-sm; }
+    .tracking-compact .td { @apply px-3 py-2 align-middle; }
+    .tracking-compact .th { @apply px-3 py-2.5; }
     .badge { @apply inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium; }
     .tab { @apply px-3 py-2 text-slate-600 hover:text-slate-900; }
     .tab-active { @apply border-b-2 border-brand font-semibold text-brand hover:text-brand; }

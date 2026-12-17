@@ -18,18 +18,18 @@
             @endif
             <form wire:submit="changePassword" class="space-y-3">
                 <div>
-                    <label class="label">Current password</label>
+                    <label class="label">Current password <span class="text-red-600" aria-hidden="true">*</span></label>
                     <input type="password" wire:model="currentPassword" autocomplete="current-password" class="input">
                     @error('currentPassword') <p class="error">{{ $message }}</p> @enderror
                 </div>
                 <div>
-                    <label class="label">New password</label>
+                    <label class="label">New password <span class="text-red-600" aria-hidden="true">*</span></label>
                     <input type="password" wire:model="newPassword" autocomplete="new-password" class="input">
                     <p class="mt-1 text-xs text-slate-500">At least 8 characters with letters and numbers.</p>
                     @error('newPassword') <p class="error">{{ $message }}</p> @enderror
                 </div>
                 <div>
-                    <label class="label">Confirm new password</label>
+                    <label class="label">Confirm new password <span class="text-red-600" aria-hidden="true">*</span></label>
                     <input type="password" wire:model="newPasswordConfirmation" autocomplete="new-password" class="input">
                     @error('newPasswordConfirmation') <p class="error">{{ $message }}</p> @enderror
                 </div>

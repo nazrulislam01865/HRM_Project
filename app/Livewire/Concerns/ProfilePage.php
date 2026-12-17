@@ -21,7 +21,10 @@ trait ProfilePage
         $employee->loadMissing(['department', 'position', 'profile', 'manager']);
 
         // Signing is on the Review & Sign screen; this tab lists them (newest first, anything waiting on top).
-        $all = $employee->documents()->with('template')->orderByDesc('assigned_at')->get()
+        // HR also sees what is not sent yet (drafts and documents waiting for the profile); the employee never does.
+        $hrView = $employee->user_id !== auth()->id() && auth()->user()->can('documents.manage');
+        $all = ($hrView ? \App\Models\EmployeeDocument::where('employee_id', $employee->id)->whereIn('status', ['sent', 'draft', 'scheduled']) : $employee->documents())
+            ->with('template')->orderByDesc('assigned_at')->get()
             ->sortBy(fn ($d) => $d->needsAction() ? 0 : 1)->values();
         $stages = $all->map->stage()->unique();
         $filters = ['all' => 'All', 'action' => 'Action Required', 'signed' => 'Signed'];

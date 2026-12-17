@@ -107,8 +107,9 @@
             <div class="max-h-[70vh] overflow-y-auto bg-slate-100 p-6">
                 @if ($viewing->source === 'text')
                     <div class="doc-page min-h-0">
-                        <p class="doc-head">{{ strtoupper(auth()->user()->company?->name ?? '') }} &nbsp;|&nbsp; {{ strtoupper($viewing->title) }}</p>
+                        <x-doc.head :company="auth()->user()->company" :title="$viewing->title" />
                         <div class="doc-body">{{ app(\App\Services\DocumentService::class)->previewHtml((string) $viewing->content, [], $viewing->is_html) }}</div>
+                        <x-doc.foot :footer="app(\App\Services\DocumentService::class)->fillFooter($viewing->footer, ['company_name' => auth()->user()->company?->name], $viewing->title, $viewing->version, true)" />
                     </div>
                 @elseif (str_ends_with(strtolower((string) $viewing->file_name), '.pdf'))
                     <iframe src="{{ route('documents.template-file', $viewing) }}" class="h-[60vh] w-full rounded-md border border-slate-300 bg-white" title="{{ $viewing->title }}"></iframe>
@@ -131,7 +132,7 @@
                 <div class="space-y-4 px-6 py-5">
                     <div class="grid gap-3 sm:grid-cols-2">
                         <div>
-                            <label class="label" for="assign-employee">Employee *</label>
+                            <label class="label" for="assign-employee">Employee <span class="text-red-600" aria-hidden="true">*</span></label>
                             <select id="assign-employee" wire:model="assignEmployeeId" class="input">
                                 <option value="">Select employee…</option>
                                 @foreach ($assignEmployees as $e)<option value="{{ $e->id }}">{{ $e->display_name }} · {{ $e->employee_code }}</option>@endforeach
@@ -139,13 +140,13 @@
                             @error('assignEmployeeId')<p class="error">{{ $message }}</p>@enderror
                         </div>
                         <div>
-                            <label class="label" for="assign-due">Due Date *</label>
+                            <label class="label" for="assign-due">Due Date <span class="text-red-600" aria-hidden="true">*</span></label>
                             <input id="assign-due" type="date" wire:model="assignDue" min="{{ now()->toDateString() }}" class="input">
                             @error('assignDue')<p class="error">{{ $message }}</p>@enderror
                         </div>
                     </div>
                     <fieldset>
-                        <legend class="label">Select templates</legend>
+                        <legend class="label">Select templates <span class="text-red-600" aria-hidden="true">*</span></legend>
                         <div class="max-h-72 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
                             @forelse ($assignTemplates as $t)
                                 <label wire:key="assign-tpl-{{ $t->id }}" class="relative flex cursor-pointer items-center gap-3 px-3 py-2 text-sm hover:bg-slate-50">

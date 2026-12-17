@@ -32,6 +32,9 @@ class DocumentTemplateBuilder extends Component
     /** Cleaned HTML from the editor. */
     public string $content = '';
 
+    /** Page footer: text for the left, centre and right, with {{variables}} and {{page}} / {{pages}}. */
+    public array $footer = DocumentService::FOOTER_DEFAULT;
+
     public $file = null;
 
     public $attachment = null;
@@ -48,6 +51,7 @@ class DocumentTemplateBuilder extends Component
             $this->source = $hrDocument->source;
             // Older templates were plain text; the editor works in HTML from now on.
             $this->content = $hrDocument->is_html ? SafeHtml::clean($hrDocument->content) : SafeHtml::fromText($hrDocument->content);
+            $this->footer = DocumentService::footerOf($hrDocument->footer);
         } else {
             $this->category = DocumentCategory::activeNames()[0] ?? '';
             $this->content = '';
@@ -92,7 +96,10 @@ class DocumentTemplateBuilder extends Component
             'content' => ['nullable', 'string', 'max:100000'],
             'file' => ['nullable', 'file', 'mimes:pdf,docx', 'max:10240'],
             'attachment' => ['nullable', 'file', 'mimes:pdf,docx', 'max:10240'],
-        ], [], ['title' => 'document title', 'category' => 'category / type', 'file' => 'document file']);
+            'footer.left' => ['nullable', 'string', 'max:200'],
+            'footer.center' => ['nullable', 'string', 'max:200'],
+            'footer.right' => ['nullable', 'string', 'max:200'],
+        ], [], ['footer.left' => 'left footer', 'footer.center' => 'centre footer', 'footer.right' => 'right footer', 'title' => 'document title', 'category' => 'category / type', 'file' => 'document file']);
 
         // A draft can be half-finished; a published template needs its body.
         if ($status === 'active' && $this->source === 'text' && $text === '') {
@@ -108,6 +115,7 @@ class DocumentTemplateBuilder extends Component
             'status' => $status, 'source' => $this->source,
             'content' => $this->source === 'text' ? SafeHtml::clean($this->content) : null,
             'is_html' => $this->source === 'text',
+            'footer' => DocumentService::footerOf($this->footer),
             'updated_by' => auth()->id(),
         ];
         if ($this->source === 'file') {
@@ -128,6 +136,9 @@ class DocumentTemplateBuilder extends Component
         }
 
         $doc = $existing ? tap($existing)->update($data) : HrDocument::create($data);
+        // New {{variables}} typed straight into the text join the library, so they can be found and reused later.
+        $service = app(DocumentService::class);
+        $service->register([...$service->keys((string) $doc->content), ...$service->footerKeys($doc->footer)]);
         AuditLog::record($status === 'draft' ? 'Template saved as draft' : 'Template published', 'HrDocument', $doc->title.' v'.$doc->version);
 
         session()->flash('status', $status === 'draft'
@@ -137,10 +148,78 @@ class DocumentTemplateBuilder extends Component
         return $this->redirectRoute('documents', navigate: true);
     }
 
+    /**
+     * Save a new custom variable to the company's library and return its key for the editor to insert.
+     * source: input (HR types it when assigning) or profile (read from an employee field).
+     */
+    public function createVariable(string $label, string $source = 'input', ?string $field = null, ?string $default = null): ?string
+    {
+        $label = trim(preg_replace('/\s+/', ' ', $label));
+        $key = DocumentService::normalize(preg_replace('/[^A-Za-z0-9 _]/', ' ', $label));
+        $fields = DocumentService::employeeFields();
+        $errors = [];
+        if ($key === '' || strlen($key) > 60) {
+            $errors['newVariable'] = 'Give the variable a name of up to 60 letters or numbers.';
+        } elseif (isset($fields[$key]) || isset(DocumentService::ALIASES[$key])) {
+            return $key; // already filled in from the employee: just use it
+        }
+        if ($source === 'profile' && ! isset($fields[(string) $field])) {
+            $errors['newVariable'] = 'Choose which employee field fills this variable.';
+        }
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        $variable = \App\Models\DocumentVariable::firstOrNew(['key' => $key]);
+        if (! $variable->exists) {
+            $variable->fill([
+                'label' => Str::limit($label, 100, ''), 'source' => $source === 'profile' ? 'profile' : 'input',
+                'profile_field' => $source === 'profile' ? $field : null,
+                'default_value' => trim((string) $default) !== '' ? Str::limit(trim($default), 255, '') : null,
+                'created_by' => auth()->id(),
+            ])->save();
+            AuditLog::record('Template variable added', 'DocumentVariable', $key);
+        }
+
+        return $key;
+    }
+
+    /** Everything HR can insert, for the variable search: employee fields and the saved custom variables. */
+    private function catalog(): array
+    {
+        $service = app(DocumentService::class);
+        $usage = [];
+        foreach (HrDocument::whereNotNull('content')->where('source', 'text')->get(['id', 'content']) as $doc) {
+            foreach ($service->keys($doc->content) as $k) {
+                $usage[$k] = ($usage[$k] ?? 0) + 1;
+            }
+        }
+        $fields = DocumentService::employeeFields();
+        $items = [];
+        foreach ($fields as $key => $label) {
+            $items[] = ['key' => $key, 'label' => $label, 'group' => isset(DocumentService::KNOWN[$key]) || isset(DocumentService::RECORD_FIELDS[$key]) ? 'Employee record' : 'Employee profile', 'from' => 'Filled in automatically', 'uses' => $usage[$key] ?? 0];
+        }
+        foreach ($service->library() as $key => $v) {
+            if (isset($fields[$key])) {
+                continue;
+            }
+            $items[] = ['key' => $key, 'label' => $v->label, 'group' => 'Saved custom variables',
+                'from' => $v->source === 'profile' ? 'From '.($fields[$v->profile_field] ?? 'employee') : 'HR enters it when assigning'.($v->default_value ? ' · default “'.$v->default_value.'”' : ''),
+                'uses' => $usage[$key] ?? 0];
+        }
+
+        return $items;
+    }
+
+    public function resetFooter(): void
+    {
+        $this->footer = DocumentService::FOOTER_DEFAULT;
+    }
+
     public function downloadDocx()
     {
         $service = app(DocumentService::class);
-        $bytes = $service->docx(trim($this->title) ?: 'Untitled template', SafeHtml::clean($this->content), true);
+        $bytes = $service->docx(trim($this->title) ?: 'Untitled template', SafeHtml::clean($this->content), true, null, null, $this->footer, trim($this->version));
 
         return response()->streamDownload(fn () => print ($bytes), Str::slug($this->title ?: 'template').'.docx', [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -157,13 +236,22 @@ class DocumentTemplateBuilder extends Component
 
     public function render()
     {
-        $labels = collect(DocumentService::SUGGESTED)->mapWithKeys(fn ($k) => [$k => app(DocumentService::class)->label($k)]);
+        $service = app(DocumentService::class);
+        $catalog = $this->catalog();
+        $suggested = DocumentService::defaultsForCategory($this->category);
+        $labels = collect($catalog)->pluck('label', 'key')->all() + collect($suggested)->mapWithKeys(fn ($k) => [$k => $service->label($k)])->all();
 
         return view('livewire.document-template-builder', [
             'categories' => $this->categoryChoices(),
             'template' => $this->template(),
-            'variables' => DocumentService::SUGGESTED,
-            'labels' => $labels->merge(collect(DocumentService::KNOWN))->all(),
+            'variables' => $suggested,
+            'labels' => $labels,
+            'catalog' => $catalog,
+            'autoKeys' => array_keys(DocumentService::employeeFields() + DocumentService::ALIASES),
+            'fieldChoices' => DocumentService::employeeFields(),
+            // Quick additions for the page footer (token => chip text).
+            'footerTokens' => ['Page {{page}} of {{pages}}' => 'Page X of Y', '{{company_name}}' => 'Company name', '{{document_title}}' => 'Document title',
+                'v{{document_version}}' => 'Version', '{{employee_name}}' => 'Employee name', '{{current_date}}' => "Today's date", 'Confidential' => 'Confidential'],
         ]);
     }
 }

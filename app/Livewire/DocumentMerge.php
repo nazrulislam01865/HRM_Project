@@ -214,7 +214,9 @@ class DocumentMerge extends Component
             .'<p>Expected start date: {{start_date}}.</p>'
             .'<p>Please review the offer, add any comments, and acknowledge it in HR Documents.</p>';
         $company = auth()->user()->company?->name ?? config('app.name');
-        $bytes = DocxWriter::make(strtoupper($company).'  |  OFFER LETTER', 'Offer Letter', $html);
+        $service = app(\App\Services\DocumentService::class);
+        $brand = $service->brand(null);
+        $bytes = DocxWriter::make(strtoupper($company).'  |  OFFER LETTER', 'Offer Letter', $html, '', $brand + ['footer' => $service->fillFooter(null, ['company_name' => $brand['name']], 'Offer Letter')]);
 
         return response()->streamDownload(fn () => print ($bytes), 'offer-letter-template.docx', ['Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']);
     }

@@ -22,9 +22,9 @@ function employeeFor($user, $company, string $code = 'EMP-001'): Employee
 }
 
 $personal = [
-    'full_legal_name' => 'Li Wei', 'personal_email' => 'li@example.org', 'personal_phone' => '+861', 'present_street' => 'S',
+    'full_legal_name' => 'Li Wei', 'personal_email' => 'li@example.org', 'personal_phone' => '+8613800000001', 'present_street' => 'S',
     'present_city' => 'C', 'present_country' => 'CN', 'perm_street' => 'S', 'perm_city' => 'C', 'perm_country' => 'CN',
-    'emergency_name' => 'N', 'emergency_relationship' => 'R', 'emergency_phone' => '+862',
+    'emergency_name' => 'N', 'emergency_relationship' => 'R', 'emergency_phone' => '+8613800000002',
 ];
 
 test('an employee sees only their own profile; HR sees all; others are blocked', function () {
@@ -61,8 +61,10 @@ test('the employee completes each section and submits', function () use ($person
 
     $c->set('data', $personal + array_fill_keys(array_keys(array_merge(...array_values(config('profile.sections')))), ''))
         ->call('saveAndContinue')->assertHasNoErrors()->assertSet('tab', 'education');
-    $c->call('saveAndContinue')->assertSet('tab', 'employment');
-    $c->call('saveAndContinue')->assertSet('tab', 'documents');
+    // An empty tab needs the "nothing to add" tick, so a skipped tab is a choice, not an accident.
+    $c->call('saveAndContinue')->assertHasErrors('noEducation')->assertSet('tab', 'education');
+    $c->set('noEducation', true)->call('saveAndContinue')->assertSet('tab', 'employment');
+    $c->set('noEmployment', true)->call('saveAndContinue')->assertSet('tab', 'documents');
     $c->call('saveAndContinue')->assertHasErrors('idDocument');
 
     $c->set('idDocument', Illuminate\Http\UploadedFile::fake()->create('id.pdf', 100, 'application/pdf'))
@@ -163,7 +165,7 @@ test('certificates and previous-job letters can be uploaded per row and opened o
     $c->set('eduFile.0', Illuminate\Http\UploadedFile::fake()->create('virus.exe', 5))->assertHasErrors('eduFile.0');
     $c->call('saveAndContinue')->assertHasNoErrors();
 
-    $c->call('addEmployment')->set('employment.0.company', 'Acme')->set('employment.0.title', 'Clerk')
+    $c->call('addEmployment')->set('employment.0.company', 'Acme')->set('employment.0.title', 'Clerk')->set('employment.0.start_date', '2020-01-01')
         ->set('empKind.0', 'Payslip')
         ->set('empFile.0', Illuminate\Http\UploadedFile::fake()->create('payslip.pdf', 50, 'application/pdf'))
         ->call('saveAndContinue')->assertHasNoErrors();
@@ -227,8 +229,8 @@ test('every education field must be filled in to save the tab, but a draft may b
         ->set('education.0.degree', 'BBA')->set('education.0.institution', 'Dhaka College');
     $c->call('saveAndContinue')->assertHasErrors([
         'education.0.field', 'education.0.start_year', 'education.0.end_year',
-        'education.0.location', 'education.0.grade', 'education.0.activities',
-    ])->assertSee('The field of study field is required.');
+        'education.0.location', 'education.0.grade',
+    ])->assertHasNoErrors('education.0.activities')->assertSee('The field of study field is required.');
     $c->call('saveDraft')->assertHasNoErrors();
     expect($employee->fresh()->profile->isSectionSaved('education'))->toBeFalse();
 });
@@ -242,7 +244,7 @@ test('submitting a profile sends HR one review item and a notification; rejectin
 
     $c = Livewire::test(ProfileEdit::class, ['employee' => $employee]);
     $c->set('data', $personal + array_fill_keys(array_keys(array_merge(...array_values(config('profile.sections')))), ''))->call('saveAndContinue');
-    $c->call('saveAndContinue')->call('saveAndContinue')->assertSet('tab', 'documents')->assertSee('Save and submit for review');
+    $c->set('noEducation', true)->call('saveAndContinue')->set('noEmployment', true)->call('saveAndContinue')->assertSet('tab', 'documents')->assertSee('Save and submit for review');
     $c->set('idType', 'NID')->set('idNumber', '123')
         ->set('idDocument', Illuminate\Http\UploadedFile::fake()->create('id.pdf', 50, 'application/pdf'))
         ->call('saveAndSubmit')->assertHasNoErrors();
@@ -272,7 +274,8 @@ test('a replaced ID file is deleted once the new one is saved', function () {
 
     Livewire::test(ProfileEdit::class, ['employee' => $employee->fresh()])->call('setTab', 'documents')
         ->set('idDocument', Illuminate\Http\UploadedFile::fake()->create('new.jpg', 50, 'image/jpeg'))
-        ->assertSee('will be replaced by')->call('saveDraft')->assertHasNoErrors();
+        ->assertSee('is ready but not saved yet')->assertSee('New file not saved')->call('saveDraft')->assertHasNoErrors()
+        ->assertDontSee('New file not saved')->assertSee('new.jpg');
     expect($employee->fresh()->profile->id_document_name)->toBe('new.jpg');
     Storage::disk('local')->assertMissing('id-documents/old.pdf');
 });

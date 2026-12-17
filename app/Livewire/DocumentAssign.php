@@ -42,10 +42,25 @@ class DocumentAssign extends Component
     /** Wording rewritten for this assignment only (HTML); null = use the template as it is. */
     public ?string $wording = null;
 
+    /**
+     * Review queue: draft assignments still to review after this one (from Add employee or the quick
+     * Assign window), and this one's place in the queue, e.g. 2 of 3.
+     *
+     * @var array<int, int>
+     */
+    public array $queue = [];
+
+    public int $step = 0;
+
+    public int $of = 0;
+
+    /** Show every employee in the assignee list (opened with the arrow) instead of only search matches. */
+    public bool $browse = false;
+
     public function mount(): void
     {
         $draftId = request()->integer('draft');
-        if ($draftId && ($draft = EmployeeDocument::where('status', 'draft')->find($draftId))) {
+        if ($draftId && ($draft = EmployeeDocument::whereIn('status', ['draft', DocumentService::WAITING])->find($draftId))) {
             $this->templateId = $draft->hr_document_id;
             $this->employeeIds = [$draft->employee_id];
             $this->previewEmployeeId = $draft->employee_id;
@@ -54,7 +69,10 @@ class DocumentAssign extends Component
             $this->remind = $draft->remind_before_due;
             $this->wording = $draft->values['__wording'] ?? null;
             $this->loadValues();
-            $this->values = array_merge($this->values, array_intersect_key((array) $draft->values, $this->values));
+            $this->values = array_merge($this->values, array_intersect_key((array) ($draft->values['__typed'] ?? $draft->values), $this->values));
+            $this->queue = array_values(array_filter(array_map('intval', explode(',', (string) request()->query('queue', '')))));
+            $this->step = max(0, request()->integer('step'));
+            $this->of = max($this->step, request()->integer('of'));
 
             return;
         }
@@ -68,6 +86,12 @@ class DocumentAssign extends Component
         }
         $this->dueDate = now()->addDays(10)->format('Y-m-d');
         $this->loadValues();
+    }
+
+    /** The draft's template when it can no longer be sent (archived or back in draft). */
+    private function unavailableTemplate(): ?HrDocument
+    {
+        return $this->templateId && ! $this->template() ? HrDocument::find($this->templateId) : null;
     }
 
     private function template(): ?HrDocument
@@ -90,6 +114,7 @@ class DocumentAssign extends Component
             $this->employeeIds[] = $employee->id;
         }
         $this->employeeSearch = '';
+        $this->browse = false;
         if (! $this->previewEmployeeId) {
             $this->previewEmployeeId = $employee->id;
             $this->loadValues(true);
@@ -149,7 +174,7 @@ class DocumentAssign extends Component
     {
         $template = $this->template();
         $service = app(DocumentService::class);
-        $keys = $template?->source === 'text' ? $service->keys($this->source($template)) : [];
+        $keys = $template?->source === 'text' ? array_values(array_unique([...$service->keys($this->source($template)), ...$service->footerKeys($template->footer)])) : [];
 
         $typed = [];
         if ($keepTyped && $this->values) {
@@ -176,6 +201,9 @@ class DocumentAssign extends Component
         return collect($this->values)->filter(fn ($v, $k) => trim((string) $v) !== trim((string) ($defaults[$k] ?? '')))->all();
     }
 
+    /** Employees (by id) whose copy waits for details they give in their own profile. */
+    private array $holding = [];
+
     private function validateForm(bool $sending): HrDocument
     {
         $companyId = auth()->user()->company_id;
@@ -186,6 +214,9 @@ class DocumentAssign extends Component
             'dueDate' => [$sending ? 'required' : 'nullable', 'date', 'after_or_equal:today'],
         ], [
             'templateId.required' => 'Select a document template.',
+            'templateId.exists' => ($gone = $this->unavailableTemplate())
+                ? "“{$gone->title}” is ".($gone->archived_at ? 'archived' : 'not published').'. Restore or publish it in the HR Document Library to send this, or remove the draft in Tracking.'
+                : 'Select a published template.',
             'employeeIds.required' => 'Select at least one employee.',
             'employeeIds.min' => 'Select at least one employee.',
             'dueDate.after_or_equal' => 'The due date cannot be in the past.',
@@ -198,10 +229,17 @@ class DocumentAssign extends Component
             $service = app(DocumentService::class);
             $overrides = $this->overrides();
             $errors = [];
+            $this->holding = [];
             foreach (Employee::whereIn('id', $this->employeeIds)->get() as $employee) {
                 $effective = $overrides + $service->defaults($employee, array_keys($this->values));
+                // Details only the employee gives (profile not submitted yet): their copy waits for them.
+                $waiting = $template?->source === 'text' ? $service->waitingKeys($employee, $effective) : [];
+                if ($waiting || ! $employee->user_id) {
+                    // No login yet, or details only the employee gives: their copy waits.
+                    $this->holding[$employee->id] = true;
+                }
                 foreach ($effective as $key => $value) {
-                    if (trim((string) $value) === '' && ! isset($errors['values.'.$key])) {
+                    if (trim((string) $value) === '' && ! in_array($key, $waiting, true) && ! isset($errors['values.'.$key])) {
                         $errors['values.'.$key] = $employee->id === $this->previewEmployeeId || count($this->employeeIds) === 1
                             ? 'Enter a value for '.$service->label($key).'.'
                             : $service->label($key).' is missing for '.$employee->display_name.'. Enter it here to use the same value for everyone.';
@@ -242,8 +280,13 @@ class DocumentAssign extends Component
         }
         $overrides = $this->overrides();
 
-        $created = $mailed = $skipped = 0;
+        $created = $mailed = $skipped = $held = 0;
         foreach (Employee::with('user')->whereIn('id', $this->employeeIds)->get() as $employee) {
+            if ($status === 'sent' && isset($this->holding[$employee->id])) {
+                $service->hold($template, $employee, $overrides, $text, $options) ? $held++ : $skipped++;
+
+                continue;
+            }
             [$assignment, $sent] = $service->assign($template, $employee, $overrides, $text, $options);
             if ($assignment && $status === 'draft' && $text !== null) {
                 // Keep the unfilled wording so the draft can be continued later.
@@ -253,12 +296,42 @@ class DocumentAssign extends Component
             $mailed += $sent ? 1 : 0;
         }
 
-        $skippedNote = $skipped ? " {$skipped} already had it and were skipped." : '';
+        $skippedNote = ($skipped ? " {$skipped} already had it and were skipped." : '')
+            .($held ? ' '.$held.' '.Str::plural('employee', $held).' will get it automatically once they can: when they get a portal login, or submit their profile if it needs details only they can give.' : '');
         session()->flash('status', $status === 'draft'
             ? "Saved {$created} draft ".Str::plural('assignment', $created).'. Nothing was sent.'.$skippedNote
-            : "Sent “{$template->title}” to {$created} ".Str::plural('employee', $created).", {$mailed} ".Str::plural('email', $mailed).' delivered.'.$skippedNote);
+            : ($created ? "Sent “{$template->title}” to {$created} ".Str::plural('employee', $created).", {$mailed} ".Str::plural('email', $mailed).' delivered.' : "“{$template->title}” is ready.").$skippedNote);
+
+        if ($this->nextInQueue()) {
+            return;
+        }
 
         return $this->redirectRoute('documents.tracking', $status === 'draft' ? ['tab' => 'drafts'] : [], navigate: true);
+    }
+
+    /** Leave this one as a draft and go on to the next document to review. */
+    public function skip()
+    {
+        session()->flash('status', 'Kept as a draft. You can send it later from Tracking > Drafts.');
+
+        if (! $this->nextInQueue()) {
+            $this->redirectRoute('documents.tracking', ['tab' => 'drafts'], navigate: true);
+        }
+    }
+
+    /** Open the next draft still waiting in the review queue; false when there is none. */
+    private function nextInQueue(): bool
+    {
+        $queue = $this->queue;
+        while ($id = array_shift($queue)) {
+            if (EmployeeDocument::where('status', 'draft')->whereKey($id)->exists()) {
+                $this->redirectRoute('documents.assign', ['draft' => $id, 'queue' => implode(',', $queue) ?: null, 'step' => $this->step + 1, 'of' => $this->of], navigate: true);
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function downloadDocx()
@@ -271,7 +344,8 @@ class DocumentAssign extends Component
         $service = app(DocumentService::class);
         $employee = $this->previewEmployeeId ? Employee::find($this->previewEmployeeId) : null;
         $isHtml = $this->wording !== null || $template->is_html;
-        $bytes = $service->docx($template->title, $service->fill($this->source($template), $this->values, $isHtml), $isHtml, $employee);
+        $bytes = $service->docx($template->title, $service->fill($this->source($template), $this->values, $isHtml), $isHtml, $employee, null,
+            $service->fillFooter($template->footer, $this->values, $template->title, $template->version), $template->version);
         $name = Str::slug($template->title.' '.($employee?->employee_code ?? 'preview')).'.docx';
 
         return response()->streamDownload(fn () => print ($bytes), $name, ['Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']);
@@ -280,7 +354,7 @@ class DocumentAssign extends Component
     private function matches()
     {
         $term = mb_strtolower(trim($this->employeeSearch));
-        if ($term === '') {
+        if ($term === '' && ! $this->browse) {
             return collect();
         }
 
@@ -289,7 +363,7 @@ class DocumentAssign extends Component
             ->where(fn ($q) => $q->whereRaw('lower(display_name) like ?', ["%{$term}%"])
                 ->orWhereRaw('lower(employee_code) like ?', ["%{$term}%"])
                 ->orWhereRaw('lower(work_email) like ?', ["%{$term}%"]))
-            ->orderBy('display_name')->limit(8)->get();
+            ->orderBy('display_name')->limit($term === '' ? 200 : 20)->get();
     }
 
     public function render()
@@ -301,6 +375,7 @@ class DocumentAssign extends Component
 
         return view('livewire.document-assign', [
             'templates' => HrDocument::assignable()->orderBy('title')->get(['id', 'title', 'version', 'category']),
+            'unavailable' => $this->unavailableTemplate(),
             'template' => $template,
             'selected' => Employee::with(['position', 'department'])->whereIn('id', $this->employeeIds)->get()
                 ->sortBy(fn ($e) => array_search($e->id, $this->employeeIds))->values(),
@@ -308,8 +383,11 @@ class DocumentAssign extends Component
             'previewEmployee' => $previewEmployee,
             'autoFilled' => collect($defaults)->filter(fn ($v) => trim((string) $v) !== '')->keys()->all(),
             'defaults' => $defaults,
+            'previewFooter' => $template ? $service->fillFooter($template->footer, $this->values, $template->title, $template->version, true) : null,
             'previewHtml' => $template?->source === 'text' ? $service->previewHtml($this->source($template), $this->values, $this->wording !== null || $template->is_html) : null,
             'labels' => collect(array_keys($this->values))->mapWithKeys(fn ($k) => [$k => $service->label($k)])->all(),
+            'waiting' => $template?->source === 'text' ? $service->waitingKeys($previewEmployee, $this->values) : [],
+            'sources' => collect(array_keys($this->values))->mapWithKeys(fn ($k) => [$k => $service->sourceOf($k)])->all(),
         ]);
     }
 }

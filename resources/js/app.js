@@ -1,3 +1,5 @@
+import './toasts';
+
 /**
  * After any Livewire save/validate round trip, jump straight to the first
  * invalid field instead of leaving the user wherever they were scrolled to.
@@ -238,6 +240,10 @@ function fileDropzoneFactory() {
     return {
         dragOver: false,
         fileName: '',
+        init() {
+            // A re-render can rebuild this element; take the name back from the server.
+            this.fileName = this.$el.dataset.selected || '';
+        },
         onChange(e) {
             const file = e.target.files && e.target.files[0];
             this.fileName = file ? file.name : '';
@@ -289,6 +295,7 @@ function templateEditorFactory({ html, labels, title, company }) {
         zoom: 100,
         custom: '',
         range: null,
+        footerSlot: 'right',
         init() {
             this.$refs.editor.innerHTML = this.html || '';
             // Remember the caret however it moved (typing, clicks, arrow keys, paste) so a
@@ -354,6 +361,22 @@ function templateEditorFactory({ html, labels, title, company }) {
                 return '<mark class="rounded bg-amber-100 px-0.5">[' + escapeHtml(label) + ']</mark>';
             });
         },
+        /** Add a token or word to the footer box last focused (left / centre / right). */
+        addToFooter(token) {
+            const slot = this.footerSlot;
+            const current = (this.$wire.footer[slot] || '').trim();
+            this.$wire.footer[slot] = current ? current + (slot === 'right' ? '  ·  ' : '  ·  ') + token : token;
+            this.$nextTick(() => this.$refs['footer_' + slot]?.focus());
+        },
+        /** Footer text as it will print: page numbers as 1, document details filled, other variables as labels. */
+        footerPreview(text) {
+            const known = { page: '1', pages: '1', company_name: this.company, document_title: this.title || 'Untitled template', document_version: this.$wire.version || '' };
+            return escapeHtml(text || '').replace(VARIABLE_PATTERN, (match, key) => {
+                key = key.trim().toLowerCase().replace(/\s+/g, '_');
+                if (key in known) return escapeHtml(known[key]);
+                return '<mark class="rounded bg-amber-100 px-0.5">[' + escapeHtml(this.labels[key] || headline(key)) + ']</mark>';
+            });
+        },
         printPreview() {
             printElement(this.$refs.page, this.title || 'Document');
         },
@@ -377,6 +400,8 @@ document.addEventListener('alpine:init', () => {
     window.Alpine.data('photoUpload', photoUploadFactory);
     window.Alpine.data('fileDropzone', fileDropzoneFactory);
     window.Alpine.data('templateEditor', templateEditorFactory);
+    window.Alpine.data('phoneInput', phoneInputFactory);
+    window.Alpine.data('variablePicker', variablePickerFactory);
 });
 
 /**
@@ -435,3 +460,160 @@ document.addEventListener('alpine:init', () => {
         }
     });
 })();
+
+/**
+ * Phone number with a dialling-code picker (resources/views/components/phone-input.blade.php).
+ * Keeps one international value (+8801712345678) in Livewire and splits it for editing.
+ */
+function phoneInputFactory({ value, country, countryField, codes }) {
+    return {
+        value,
+        codes,
+        picked: '',
+        number: '',
+        manual: false,
+
+        init() {
+            this.split(this.value);
+            if (!this.picked && country && this.codes[country]) this.picked = country;
+            // Follow the related country field (e.g. country of residence) until a code is picked by hand.
+            if (countryField) {
+                document.addEventListener('change', (e) => {
+                    if (e.target?.id !== countryField || this.manual) return;
+                    if (this.codes[e.target.value]) { this.picked = e.target.value; this.sync(); }
+                });
+            }
+            this.$watch('value', (v) => { if (v !== this.compose()) this.split(v); });
+        },
+
+        split(v) {
+            const digits = String(v || '').replace(/[^\d+]/g, '');
+            if (!digits) { this.number = ''; return; }
+            if (!digits.startsWith('+')) { this.number = digits; return; }
+            const rest = digits.slice(1);
+            // Longest matching code wins (+880 before +8); keep the country already chosen if it fits.
+            const match = Object.values(this.codes).filter((c) => rest.startsWith(c)).sort((a, b) => b.length - a.length)[0];
+            if (!match) { this.number = rest; return; }
+            if (this.codes[this.picked] !== match) {
+                this.picked = (country && this.codes[country] === match) ? country : Object.keys(this.codes).find((n) => this.codes[n] === match);
+            }
+            this.number = rest.slice(match.length);
+        },
+
+        compose() {
+            const n = String(this.number || '').replace(/\D/g, '').replace(/^0+(?=\d{6})/, '');
+            if (!n) return '';
+            return this.picked ? '+' + this.codes[this.picked] + n : n;
+        },
+
+        sync() {
+            this.value = this.compose();
+        },
+    };
+}
+
+/**
+ * Variable search for the template builder (inside templateEditor, whose insertVar / html / labels it uses).
+ * Searches the employee fields and the company's saved custom variables, and creates new ones.
+ */
+function variablePickerFactory({ catalog, autoKeys }) {
+    const slug = (s) => String(s || '').trim().toLowerCase().replace(/[^a-z0-9_ ]/g, ' ').trim().replace(/\s+/g, '_').slice(0, 60);
+    return {
+        catalog,
+        autoKeys: new Set(autoKeys),
+        query: '',
+        open: false,
+        active: 0,
+        creating: false,
+        saving: false,
+        error: '',
+        draft: { label: '', source: 'input', field: '', default: '' },
+        slug,
+
+        /** Matches grouped for the list; each item carries its position for keyboard moves. */
+        groups() {
+            const q = this.query.trim().toLowerCase();
+            const terms = q.split(/\s+/).filter(Boolean);
+            const hits = this.catalog.filter((v) => {
+                const hay = (v.label + ' ' + v.key + ' ' + v.group).toLowerCase();
+                return terms.every((t) => hay.includes(t));
+            });
+            // Without a search: saved custom variables first (the ones to reuse), then the employee fields.
+            const order = ['Saved custom variables', 'Employee record', 'Employee profile'];
+            const groups = order.map((name) => ({ name, items: hits.filter((v) => v.group === name).sort((a, b) => b.uses - a.uses || a.label.localeCompare(b.label)) }))
+                .filter((g) => g.items.length);
+            let i = 0;
+            groups.forEach((g) => g.items = g.items.slice(0, q ? 50 : 8).map((v) => ({ ...v, index: i++ })));
+            return groups;
+        },
+        total() {
+            return this.groups().reduce((n, g) => n + g.items.length, 0);
+        },
+        canCreate() {
+            const key = slug(this.query);
+            return key !== '' && !this.catalog.some((v) => v.key === key) && !this.autoKeys.has(key);
+        },
+        move(step) {
+            const max = this.total() + (this.canCreate() ? 1 : 0);
+            if (!max) return;
+            this.open = true;
+            this.active = (this.active + step + max) % max;
+        },
+        choose() {
+            if (this.creating) return;
+            const items = this.groups().flatMap((g) => g.items);
+            if (items[this.active]) this.pick(items[this.active].key);
+            else if (this.canCreate()) this.startCreate();
+        },
+        pick(key) {
+            this.insertVar(key);
+            this.close();
+        },
+        close() {
+            this.open = false;
+            this.creating = false;
+            this.error = '';
+        },
+        startCreate() {
+            const label = this.query.trim();
+            this.draft = { label: label.charAt(0).toUpperCase() + label.slice(1), source: 'input', field: '', default: '' };
+            this.creating = true;
+            this.error = '';
+            this.$nextTick(() => setTimeout(() => this.$refs.newLabel?.focus(), 30));
+        },
+        async create() {
+            if (!slug(this.draft.label)) { this.error = 'Give the variable a name.'; return; }
+            if (this.draft.source === 'profile' && !this.draft.field) { this.error = 'Choose the employee field.'; return; }
+            this.saving = true;
+            this.error = '';
+            try {
+                const key = await this.$wire.createVariable(this.draft.label, this.draft.source, this.draft.field || null, this.draft.default || null);
+                if (!key) { this.error = 'The variable could not be saved. Check the name and try again.'; return; }
+                if (!this.catalog.some((v) => v.key === key) && !this.autoKeys.has(key)) {
+                    this.catalog.push({ key, label: this.draft.label, group: 'Saved custom variables', uses: 0,
+                        from: this.draft.source === 'profile' ? 'From an employee field' : 'HR enters it when assigning' });
+                }
+                this.labels[key] = this.draft.label;
+                this.query = '';
+                this.pick(key);
+                window.toast?.({ type: 'success', title: 'Variable created', message: '{' + '{' + key + '}' + '} is saved and can be reused in other templates.' });
+            } catch (e) {
+                this.error = 'The variable could not be saved. Check the name and try again.';
+            } finally {
+                this.saving = false;
+            }
+        },
+        /** Custom (not automatically filled) variables already in this template's text. */
+        customKeys() {
+            const keys = [];
+            for (const m of String(this.html || '').matchAll(VARIABLE_PATTERN)) {
+                const key = m[1].trim().toLowerCase().replace(/\s+/g, '_');
+                if (!this.autoKeys.has(key) && !keys.includes(key)) keys.push(key);
+            }
+            return keys;
+        },
+        labelFor(key) {
+            return this.labels[key] || this.catalog.find((v) => v.key === key)?.label || headline(key);
+        },
+    };
+}

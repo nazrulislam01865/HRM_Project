@@ -17,18 +17,18 @@
     <div class="card w-full">
         <form wire:submit="save" class="space-y-4">
             <div>
-                <label class="label">Company name</label>
+                <label class="label">Company name <span class="text-red-600" aria-hidden="true">*</span></label>
                 <input wire:model="name" class="input">
                 @error('name') <p class="error">{{ $message }}</p> @enderror
             </div>
             <div class="grid grid-cols-2 gap-4">
                 <div>
-                    <label class="label">Primary colour</label>
+                    <label class="label">Primary colour <span class="text-red-600" aria-hidden="true">*</span></label>
                     <input type="color" wire:model="themePrimary" class="h-10 w-full rounded-md border border-slate-300">
                     @error('themePrimary') <p class="error">{{ $message }}</p> @enderror
                 </div>
                 <div>
-                    <label class="label">Sidebar colour</label>
+                    <label class="label">Sidebar colour <span class="text-red-600" aria-hidden="true">*</span></label>
                     <input type="color" wire:model="themeAccent" class="h-10 w-full rounded-md border border-slate-300">
                     @error('themeAccent') <p class="error">{{ $message }}</p> @enderror
                 </div>

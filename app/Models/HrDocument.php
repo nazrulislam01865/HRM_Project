@@ -15,13 +15,14 @@ class HrDocument extends Model
     public const CATEGORIES = ['Offer letter', 'Employment contract', 'Legal agreement', 'Company policy', 'Appointment letter', 'Policy acknowledgment', 'Promotion letter', 'Salary revision', 'Other'];
 
     protected $fillable = [
+        'footer',
         'company_id', 'title', 'category', 'version', 'status', 'source', 'content', 'is_html',
         'file_path', 'file_name', 'attachment_path', 'attachment_name', 'updated_by', 'archived_at',
     ];
 
     protected function casts(): array
     {
-        return ['archived_at' => 'datetime', 'is_html' => 'boolean'];
+        return ['archived_at' => 'datetime', 'is_html' => 'boolean', 'footer' => 'array'];
     }
 
     public function updater(): BelongsTo

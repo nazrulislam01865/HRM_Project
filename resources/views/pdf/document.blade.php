@@ -4,11 +4,27 @@
     <meta charset="utf-8">
     {{-- The PDF engine needs the stylesheet embedded; its source lives in resources/css/pdf.css. --}}
     <style>{!! file_get_contents(resource_path('css/pdf.css')) !!}</style>
+    {{-- Company colour from Company setup (validated #rrggbb). --}}
+    <style>.head { border-bottom-color: {{ $brand['color'] }}; } .company { color: {{ $brand['color'] }}; }</style>
 </head>
 <body>
     <div class="head">
-        <div class="company">{{ $company }}</div>
-        <div class="meta">Version {{ $version }} · {{ $employee->display_name }} ({{ $employee->employee_code }})</div>
+        <table class="head-row"><tr>
+            @if ($brand['logo'])
+                <td class="logo-cell"><img src="data:image/{{ $brand['logo_type'] }};base64,{{ base64_encode($brand['logo']) }}" alt="" class="logo"></td>
+            @endif
+            <td>
+                <div class="company">{{ $company }}</div>
+                <div class="meta">Version {{ $version }} · {{ $employee->display_name }} ({{ $employee->employee_code }})</div>
+            </td>
+        </tr></table>
+    </div>
+    <div class="foot">
+        <table><tr>
+            <td class="left">{{ $footer['left'] }}</td>
+            <td class="center">{{ $footer['center'] }}</td>
+            <td class="right">{{ $footer['right'] }}</td>
+        </tr></table>
     </div>
     <h1>{{ $title }}</h1>
     <div class="body">{{ $body }}</div>{{-- $body is cleaned HTML (App\Support\SafeHtml) --}}

@@ -201,11 +201,14 @@ test('directory filters by on-site, remote, hybrid and on leave', function () {
     $c->call('setChip', 'all')->set('arrangement', 'Hybrid')->assertSee('Hyde')->assertDontSee('Remy');
 });
 
-test('documents ticked while adding an employee are sent to them, and the message says which', function () {
+test('documents ticked while adding an employee are reviewed in the form first, then sent with the employee', function () {
     Mail::fake();
     [$company, $dept, $pos] = companyWithStructure();
     $nda = makeTemplate($company, 'NDA');
     $handbook = makeTemplate($company, 'Handbook');
+    $offer = App\Models\HrDocument::withoutGlobalScopes()->create(['company_id' => $company->id, 'title' => 'Offer', 'category' => 'Offer letter', 'version' => '1.0',
+        'status' => 'active', 'source' => 'text', 'is_html' => true, 'content' => '<p>Dear {{employee_name}}, salary {{salary_amount}}.</p>',
+        'footer' => ['left' => '{{company_name}}', 'center' => '', 'right' => 'Page {{page}} of {{pages}}']]);
     $archived = makeTemplate($company, 'Old policy');
     $archived->update(['archived_at' => now()]);
     test()->actingAs(makeUser($company, ['employees.manage']));
@@ -213,11 +216,27 @@ test('documents ticked while adding an employee are sent to them, and the messag
     Livewire::test(EmployeeForm::class)->set(validEmployee($dept, $pos))->set('documentIds', [(string) $archived->id])
         ->call('save')->assertHasErrors('documentIds.0');
 
-    Livewire::test(EmployeeForm::class)->set(validEmployee($dept, $pos))->set('documentIds', [(string) $nda->id, (string) $handbook->id])
-        ->call('save')->assertHasNoErrors();
+    $form = Livewire::test(EmployeeForm::class)->set(validEmployee($dept, $pos))->set('documentIds', [(string) $nda->id, (string) $offer->id]);
+    // Not reviewed yet: nothing is created, and the first unreviewed document opens for review.
+    $form->call('save')->assertHasErrors('documentIds')->assertSet('reviewingId', $nda->id);
+    expect(Employee::count())->toBe(0);
+    $form->call('confirmReview')->assertHasNoErrors();
+
+    // The offer needs a salary only HR can type; the employee's name comes from the form.
+    $form->call('reviewDocument', $offer->id)->assertSet('reviewValues.employee_name', 'Sara Khan')->assertSee('Review: Offer')
+        ->call('confirmReview')->assertHasErrors('reviewValues.salary_amount')
+        ->set('reviewValues.salary_amount', '90,000')->set('reviewSignature', false)->call('confirmReview')->assertHasNoErrors()
+        ->assertSet('reviewingId', null)->assertSet('docReview.'.$offer->id.'.typed', ['salary_amount' => '90,000']);
+
+    $form->call('save')->assertHasNoErrors()->assertRedirect(route('employees'));
     $employee = Employee::first();
-    expect($employee->documents()->pluck('title')->sort()->values()->all())->toBe(['Handbook', 'NDA'])
-        ->and(session('status'))->toContain('2 documents sent for acknowledgment: Handbook, NDA');
+    $sent = $employee->documents()->orderBy('title')->get();
+    expect($sent->pluck('title')->all())->toBe(['NDA', 'Offer'])
+        ->and($sent[1]->content)->toContain('Dear Sara Khan, salary 90,000.')
+        ->and($sent[1]->requires_signature)->toBeFalse()
+        ->and($sent[1]->footer)->toBe(['left' => 'A', 'center' => '', 'right' => 'Page {{page}} of {{pages}}'])
+        ->and(session('status'))->toContain('2 documents sent for acknowledgment: NDA, Offer');
+    expect($handbook->fresh())->not->toBeNull();
 });
 test('office city is chosen from the cities of the work country', function () {
     $company = Company::create(['name' => 'A', 'code' => 'A']);

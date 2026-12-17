@@ -33,6 +33,21 @@ class ProfileView extends Component
     #[\Livewire\Attributes\Url(except: '')]
     public string $from = '';
 
+    /** HR gives an employee added without a login their portal access. */
+    public function invite(): void
+    {
+        abort_unless(auth()->user()->can('employees.manage'), 403);
+        $employee = $this->employee->fresh();
+        if (\App\Models\User::withoutGlobalScopes()->whereRaw('lower(email) = ?', [strtolower((string) $employee->work_email)])->exists()) {
+            session()->flash('status', 'Another login already uses '.$employee->work_email.'. Change the work email in “Edit work details” first.');
+
+            return;
+        }
+        session()->flash('status', 'Invited '.$employee->display_name.' to the portal. '.app(\App\Services\EmployeeInvitation::class)->invite($employee));
+        $this->employee = $employee->fresh();
+        $this->redirectRoute('employees.show', $this->employee, navigate: true);
+    }
+
     public function render()
     {
         return view('livewire.profile-view', [

@@ -110,6 +110,31 @@ class EmployeeProfile extends Model
         return $this->belongsTo(Employee::class);
     }
 
+    /**
+     * The document slots on an employee's Documents tab: key => label, level (mandatory | optional |
+     * not_needed), instructions and whether several files are allowed. Which documents appear, and which
+     * are mandatory, comes from Master Data → Document requirements for the employee's role. Files already
+     * uploaded for a document no longer asked for stay listed so nothing disappears.
+     *
+     * @return array<string, array{label: string, level: string, instructions: ?string, multiple: bool}>
+     */
+    public static function documentSlots(Employee $employee, ?array $attachments = null): array
+    {
+        $slots = [];
+        foreach (EmployeeDocumentType::forEmployee($employee) as ['type' => $type, 'level' => $level]) {
+            $slots[$type->key] = ['label' => $type->name, 'level' => $level, 'instructions' => $type->instructions, 'multiple' => $type->allows_multiple];
+        }
+        foreach ($attachments ?? [] as $key => $files) {
+            if ($key !== 'additional' && ! empty($files) && ! isset($slots[$key])) {
+                $type = EmployeeDocumentType::withoutGlobalScopes()->where('company_id', $employee->company_id)->where('key', $key)->first();
+                $slots[$key] = ['label' => $type?->name ?? (self::ATTACHMENT_SLOTS[$key] ?? $key), 'level' => 'not_needed', 'instructions' => null, 'multiple' => (bool) $type?->allows_multiple];
+            }
+        }
+        $slots['additional'] = ['label' => self::ATTACHMENT_SLOTS['additional'], 'level' => 'optional', 'instructions' => 'Anything else you want to share with HR.', 'multiple' => true];
+
+        return $slots;
+    }
+
     public function isSectionSaved(string $section): bool
     {
         return in_array($section, $this->saved_sections ?? [], true);

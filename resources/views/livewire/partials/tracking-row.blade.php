@@ -1,24 +1,25 @@
 {{-- One assignment row on the tracking screen. $nested = shown under an employee group. --}}
 @php $state = $doc->state(); @endphp
-<tr wire:key="doc-{{ $doc->id }}" class="border-t border-slate-100 hover:bg-slate-50/60">
-    <td class="td">
-        <div @class(['flex items-center gap-2', 'pl-11' => $nested])>
-            @if ($nested)<span class="h-px w-3 bg-slate-300" aria-hidden="true"></span>@endif
+<tr wire:key="doc-{{ $doc->id }}" @class(['border-t border-slate-100 hover:bg-slate-50/60', 'max-md:bg-slate-50/60 max-md:pl-6' => $nested])>
+    <td class="td stack-title">
+        <div @class(['flex items-center gap-2', 'md:pl-11' => $nested])>
+            @if ($nested)<span class="hidden h-px w-3 bg-slate-300 md:block" aria-hidden="true"></span>@endif
             <div class="min-w-0">
-                <p class="truncate font-medium text-slate-900" title="{{ $doc->title }}">{{ $doc->title }} <span class="font-normal text-slate-400">v{{ $doc->version }}</span></p>
+                <p class="font-medium text-slate-900 md:truncate" title="{{ $doc->title }}">{{ $doc->title }} <span class="font-normal text-slate-400">v{{ $doc->version }}</span></p>
                 @unless ($nested)
                     <p class="truncate text-xs text-slate-500">{{ collect([$doc->employee?->display_name, $doc->employee?->employee_code, $doc->employee?->department?->name])->filter()->implode(' • ') }}</p>
                 @endunless
             </div>
         </div>
     </td>
-    <td class="td whitespace-nowrap">{{ $doc->assigned_at?->format('j M Y') }}</td>
+    <td class="td whitespace-nowrap" data-label="Assigned">{{ $doc->assigned_at?->format('j M Y') }}</td>
     @php $deadline = $doc->employee?->deadline(); @endphp
-    <td @class(['td whitespace-nowrap', 'font-medium text-red-600' => in_array($state, ['pending', 'overdue', 'declined'], true) && $deadline?->isPast()])>
-        {{ $deadline?->format('j M Y') ?? '—' }}
-        @if ($doc->due_at && ! $doc->due_at->isSameDay($deadline))<p class="text-xs font-normal text-slate-400">Doc due {{ $doc->due_at->format('j M Y') }}</p>@endif
+    <td data-label="Deadline" @class(['td whitespace-nowrap', 'font-medium text-red-600' => in_array($state, ['pending', 'overdue', 'declined'], true) && $deadline?->isPast()])>
+        <div>{{ $deadline?->format('j M Y') ?? '—' }}
+        @if ($doc->due_at && ! $doc->due_at->isSameDay($deadline))<p class="text-xs font-normal text-slate-400">Doc due {{ $doc->due_at->format('j M Y') }}</p>@endif</div>
     </td>
-    <td class="td">
+    <td class="td" data-label="Status">
+        <div class="flex flex-col items-end md:items-start">
         <span class="pill {{ $doc->stateClasses() }}">{{ $doc->stateLabel() }}</span>
         @php $last = $doc->messages->last(); @endphp
         @if ($last)
@@ -30,9 +31,10 @@
                 {{ in_array($doc->id, $threads, true) ? 'Hide' : 'Show' }} conversation ({{ $doc->messages->count() }})
             </button>
         @endif
+        </div>
     </td>
-    <td class="td text-xs text-slate-600">{{ $progress($doc) }}</td>
-    <td class="td">
+    <td class="td text-xs text-slate-600" data-label="Progress">{{ $progress($doc) }}</td>
+    <td class="td stack-actions">
         <div class="flex items-center justify-end gap-1">
             @if ($state === 'declined')
                 <a href="{{ route('documents.respond', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn-primary whitespace-nowrap px-2.5 py-1 text-xs" title="Reply, revise or withdraw">Respond</a>
@@ -47,8 +49,12 @@
             @elseif ($state === 'completed')
                 <a href="{{ route('employee-documents.download', $doc) }}" class="btn whitespace-nowrap px-2.5 py-1 text-xs">Download PDF</a>
                 <a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn px-2.5 py-1 text-xs">View</a>
+            @elseif ($state === 'scheduled' && $doc->waitingFor() === 'login')
+                <a href="{{ route('employees.show', $doc->employee_id) }}" wire:navigate class="btn whitespace-nowrap px-2.5 py-1 text-xs" title="Invite them to the portal from their profile">Invite employee</a>
+            @elseif ($state === 'scheduled')
+                <a href="{{ route('documents.assign', ['draft' => $doc->id]) }}" wire:navigate data-loading-toast="Loading…" class="btn whitespace-nowrap px-2.5 py-1 text-xs" title="Fill in the missing details yourself and send it now">Send now</a>
             @elseif ($state === 'draft')
-                <a href="{{ route('documents.assign', ['draft' => $doc->id]) }}" wire:navigate class="btn-primary whitespace-nowrap px-2.5 py-1 text-xs">Continue &amp; send</a>
+                <a href="{{ route('documents.assign', ['draft' => $doc->id]) }}" wire:navigate data-loading-toast="Loading draft…" class="btn-primary whitespace-nowrap px-2.5 py-1 text-xs">Continue &amp; send</a>
             @endif
             <x-actions-menu :label="'More actions for '.$doc->title">
                 @if (in_array($state, ['pending', 'overdue', 'declined'], true))
@@ -56,7 +62,7 @@
                     <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="extend({{ $doc->id }})">Extend deadline 7 days</button>
                     <a href="{{ route('employee-documents.download', $doc) }}" role="menuitem" tabindex="-1" class="menu-item">Download PDF</a>
                     @if (in_array($state, ['pending', 'overdue'], true))
-                        <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="moveToDraft({{ $doc->id }})" wire:confirm="Move “{{ $doc->title }}” back to Drafts? The employee will no longer see it until you send it again.">Move to draft</button>
+                        <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="moveToDraft({{ $doc->id }})" wire:confirm="Move “{{ $doc->title }}” back to Drafts? The employee is told it is being updated and won't see it until you send it again.">Move to draft</button>
                     @endif
                     <button type="button" role="menuitem" tabindex="-1" class="menu-item text-red-600" wire:click="revoke({{ $doc->id }})" wire:confirm="Revoke “{{ $doc->title }}”? The employee will no longer see it.">Revoke</button>
                 @elseif ($state === 'completed')
@@ -73,7 +79,7 @@
 </tr>
 @if ($doc->messages->isNotEmpty() && in_array($doc->id, $threads, true))
     <tr wire:key="thread-{{ $doc->id }}" class="bg-slate-50/70">
-        <td colspan="6" @class(['px-5 py-3', 'pl-16' => $nested])>
+        <td colspan="6" @class(['td stack-title px-5 py-3', 'md:pl-16' => $nested])>
             @include('livewire.partials.document-thread', ['messages' => $doc->messages, 'viewerIsHr' => true])
         </td>
     </tr>

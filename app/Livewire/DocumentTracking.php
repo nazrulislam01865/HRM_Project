@@ -114,7 +114,7 @@ class DocumentTracking extends Component
             'completed' => $query->where('status', 'sent')->whereNotNull('accepted_at'),
             'overdue' => $query->where('status', 'sent')->whereNull('accepted_at')->whereNull('declined_at')->whereNotNull('due_at')->where('due_at', '<', $today),
             'pending' => $query->where('status', 'sent')->whereNull('accepted_at')->whereNull('declined_at')->where(fn ($q) => $q->whereNull('due_at')->orWhere('due_at', '>=', $today)),
-            'drafts' => $query->whereIn('status', ['draft', 'revoked']),
+            'drafts' => $query->whereIn('status', ['draft', 'revoked', 'scheduled']),
             // Waiting on the employee: reminders go only here (a clarification waits on HR, not them).
             'waiting' => $query->where('status', 'sent')->whereNull('accepted_at')->whereNull('declined_at'),
             'responses' => $query->where('status', 'sent')->whereNull('accepted_at')->whereNotNull('declined_at'),
@@ -192,6 +192,7 @@ class DocumentTracking extends Component
     {
         $assignment = EmployeeDocument::where('status', 'sent')->whereNull('accepted_at')->whereNull('declined_at')->findOrFail($id);
         $assignment->update(['status' => 'draft']);
+        app(DocumentService::class)->notifyTakenBack($assignment, false);
         AuditLog::record('Document moved to draft', 'Employee', $assignment->title);
         session()->flash('status', "“{$assignment->title}” is back in Drafts. The employee no longer sees it.");
         $this->tab = 'drafts';
@@ -201,13 +202,14 @@ class DocumentTracking extends Component
     {
         $assignment = EmployeeDocument::where('status', 'sent')->whereNull('accepted_at')->findOrFail($id);
         $assignment->update(['status' => 'revoked']);
+        app(DocumentService::class)->notifyTakenBack($assignment, true);
         AuditLog::record('Document revoked', 'Employee', $assignment->title);
-        session()->flash('status', "“{$assignment->title}” was revoked. The employee no longer sees it.");
+        session()->flash('status', "“{$assignment->title}” was revoked. The employee was told and no longer sees it.");
     }
 
     public function deleteDraft(int $id): void
     {
-        EmployeeDocument::whereIn('status', ['draft', 'revoked'])->findOrFail($id)->delete();
+        EmployeeDocument::whereIn('status', ['draft', 'revoked', 'scheduled'])->findOrFail($id)->delete();
         session()->flash('status', 'Removed.');
     }
 

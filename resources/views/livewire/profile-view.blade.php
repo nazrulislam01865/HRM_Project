@@ -85,12 +85,12 @@
                         <thead class="bg-slate-50"><tr>
                             <th class="th">Employer</th><th class="th">Position</th><th class="th">Employment type</th><th class="th">Start date</th>
                             <th class="th">End date</th><th class="th">Work country</th><th class="th">City / region</th><th class="th">Industry</th>
-                            <th class="th">Responsibilities</th><th class="th">Documents</th>
+                            <th class="th">Responsibilities</th><th class="th">Achievements</th><th class="th">Documents</th>
                         </tr></thead>
                         <tbody class="divide-y divide-slate-100 align-top">
                             @foreach ($employment as $job)
                                 <tr>
-                                    @foreach (['company', 'title', 'employment_type', 'start_date', 'end_date', 'country', 'city', 'industry', 'description'] as $col)
+                                    @foreach (['company', 'title', 'employment_type', 'start_date', 'end_date', 'country', 'city', 'industry', 'description', 'achievements'] as $col)
                                         <td class="td">{{ ($job[$col] ?? '') !== '' ? $job[$col] : ($col === 'end_date' && ($job['start_date'] ?? '') !== '' ? 'Present' : '—') }}</td>
                                     @endforeach
                                     <td class="td">@include('livewire.partials.profile.files', ['files' => $job['files'] ?? []])</td>
@@ -115,10 +115,10 @@
                             <td class="td">@if ($profile?->id_document_path)<span class="text-emerald-700">Uploaded</span>@else<span class="text-amber-700">Missing</span>@endif</td>
                             <td class="td">@if ($profile?->id_document_path)<a href="{{ route('employees.id-document', $employee) }}" class="text-[var(--brand)] hover:underline">{{ $profile->id_document_name }}</a>@else<span class="text-slate-400">No files</span>@endif</td>
                         </tr>
-                        @foreach (\App\Models\EmployeeProfile::ATTACHMENT_SLOTS as $slot => $label)
+                        @foreach (\App\Models\EmployeeProfile::documentSlots($employee, $attachments) as $slot => $doc)
                             <tr>
-                                <td class="td font-medium">{{ $label }}</td>
-                                <td class="td">@if (! empty($attachments[$slot]))<span class="text-emerald-700">Uploaded</span>@else<span class="text-slate-500">Optional</span>@endif</td>
+                                <td class="td font-medium">{{ $doc['label'] }}@if ($doc['level'] === 'mandatory') <span class="text-red-600" aria-hidden="true">*</span>@endif</td>
+                                <td class="td">@if (! empty($attachments[$slot]))<span class="text-emerald-700">Uploaded</span>@elseif ($doc['level'] === 'mandatory')<span class="font-medium text-red-700">Missing (mandatory)</span>@else<span class="text-slate-500">{{ $doc['level'] === 'not_needed' ? 'Not needed' : 'Optional' }}</span>@endif</td>
                                 <td class="td">@include('livewire.partials.profile.files', ['files' => $attachments[$slot] ?? []])</td>
                             </tr>
                         @endforeach

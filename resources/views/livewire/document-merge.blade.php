@@ -9,19 +9,19 @@
                 </div>
 
                 <div>
-                    <label class="label">Word template (.docx) *</label>
-                    <x-file-upload wire-model="wordFile" accept=".docx" :hint="'Placeholders are written like '.$ph('offered_salary')" />
+                    <label class="label">Word template (.docx) <span class="text-red-600" aria-hidden="true">*</span></label>
+                    <x-file-upload wire-model="wordFile" :selected="$wordFile" accept=".docx" :hint="'Placeholders are written like '.$ph('offered_salary')" />
                 </div>
 
                 @if ($keys)
                     <div class="grid gap-3 sm:grid-cols-3">
                         <div class="sm:col-span-2">
-                            <label class="label" for="merge-title">Document title *</label>
+                            <label class="label" for="merge-title">Document title <span class="text-red-600" aria-hidden="true">*</span></label>
                             <input id="merge-title" wire:model="title" class="input">
                             @error('title')<p class="error">{{ $message }}</p>@enderror
                         </div>
                         <div>
-                            <label class="label" for="merge-category">Category / Type *</label>
+                            <label class="label" for="merge-category">Category / Type <span class="text-red-600" aria-hidden="true">*</span></label>
                             <select id="merge-category" wire:model="category" class="input">
                                 <option value="">Select…</option>
                                 @foreach ($categories as $c)<option value="{{ $c }}">{{ $c }}</option>@endforeach
@@ -39,7 +39,7 @@
                             </select>
                         </div>
                         <div>
-                            <label class="label" for="merge-due">Due date *</label>
+                            <label class="label" for="merge-due">Due date <span class="text-red-600" aria-hidden="true">*</span></label>
                             <input id="merge-due" type="date" wire:model="dueDate" min="{{ now()->toDateString() }}" class="input">
                             @error('dueDate')<p class="error">{{ $message }}</p>@enderror
                         </div>
@@ -47,7 +47,7 @@
 
                     @if ($mode === 'manual')
                         <div>
-                            <label class="label" for="merge-employee">Employee to assign to *</label>
+                            <label class="label" for="merge-employee">Employee to assign to <span class="text-red-600" aria-hidden="true">*</span></label>
                             <select id="merge-employee" wire:model.live="employeeId" class="input">
                                 <option value="">Select employee…</option>
                                 @foreach ($employees as $e)<option value="{{ $e->id }}">{{ $e->display_name }} · {{ $e->employee_code }}</option>@endforeach
@@ -57,7 +57,7 @@
                         <div class="grid gap-3 sm:grid-cols-2">
                             @foreach ($keys as $key)
                                 <div wire:key="merge-field-{{ $key }}">
-                                    <label class="label" for="merge-value-{{ $key }}">{{ $labels[$key] }} *</label>
+                                    <label class="label" for="merge-value-{{ $key }}">{{ $labels[$key] }} <span class="text-red-600" aria-hidden="true">*</span></label>
                                     <input id="merge-value-{{ $key }}" type="{{ in_array($key, $dateKeys, true) ? 'date' : 'text' }}" wire:model="values.{{ $key }}" class="input">
                                     @error('values.'.$key)<p class="error">{{ $message }}</p>@enderror
                                 </div>
@@ -65,8 +65,8 @@
                         </div>
                     @else
                         <div>
-                            <label class="label">Excel workbook (.xlsx) *</label>
-                            <x-file-upload wire-model="excelFile" accept=".xlsx" hint="First row: employee_code, then one column per placeholder. One row per employee." />
+                            <label class="label">Excel workbook (.xlsx) <span class="text-red-600" aria-hidden="true">*</span></label>
+                            <x-file-upload wire-model="excelFile" :selected="$excelFile" accept=".xlsx" hint="First row: employee_code, then one column per placeholder. One row per employee." />
                             @if ($rows)<p class="mt-1 text-sm text-green-700">{{ count($rows) }} {{ Str::plural('row', count($rows)) }} read.</p>@endif
                         </div>
                     @endif

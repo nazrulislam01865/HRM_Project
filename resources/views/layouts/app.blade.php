@@ -38,7 +38,12 @@
                 ['Account and security', 'account', ''],
             ]],
             ['label' => 'Onboarding & Profile', 'icon' => 'users', 'items' => [
-                ['Employee directory', 'employees', 'employees.view'],
+                // 'self' items: for employees only (people with an employee record and no access to the directory).
+                // HR reaches their own profile from Workspace > My profile. 'params' fills the route, 'tab' the profile tab.
+                ['Edit my profile', 'employees.edit', 'self', 'params' => $myEmployee],
+                ['My HR documents', 'employees.show', 'self', 'params' => $myEmployee, 'tab' => 'hrdocs'],
+                ['My change requests', 'employees.show', 'self', 'params' => $myEmployee, 'tab' => 'history'],
+                ['Employee directory', 'employees', 'employees.view', 'also' => ['employees.work']],
                 ['Add employee', 'employees.create', 'employees.manage'],
                 ['Profile correction requests', 'profile-changes', 'profile-changes.review'],
                 // 'children' renders a sub-menu under the item; extra route names mark it active.
@@ -55,6 +60,8 @@
                 // A 4th value puts the item under a labelled section inside the group.
                 ['Role, grade & reporting', 'role-assignments', 'employees.manage', 'Onboarding & profile'],
                 ['Onboarding checklist', 'onboarding', 'employees.manage', 'Onboarding & profile'],
+                ['Document setup', 'document-setup', 'master-data.manage', 'Document'],
+                ['Document requirements', 'document-requirements', 'master-data.manage', 'Document'],
                 ['Category / Type', 'document-types', 'master-data.manage', 'Document'],
             ]],
             ['label' => 'Reporting & Admin', 'icon' => 'shield', 'items' => [
@@ -97,12 +104,20 @@
                     // Your own profile pages (view / edit) belong to "My profile".
                     $routeEmployee = request()->route('employee');
                     $ownProfile = request()->routeIs('employees.show', 'employees.edit') && $routeEmployee instanceof \App\Models\Employee && $routeEmployee->user_id === $user->id;
-                    $routesOf = fn ($i) => collect($i['children'] ?? [])->flatMap(fn ($c) => [$c[1], ...($c[2] ?? [])])->push($i[1])->all();
-                    $isActive = fn ($i) => $i[1] === 'my-profile' && $ownProfile ? true : (! ($ownProfile && $i[1] === 'employees') && request()->routeIs(...$routesOf($i)));
+                    $routesOf = fn ($i) => collect($i['children'] ?? [])->flatMap(fn ($c) => [$c[1], ...($c[2] ?? [])])->push($i[1])->merge($i['also'] ?? [])->all();
+                    // On your own profile the tab decides which item is current: My HR documents, My change requests,
+                    // Edit my profile (the edit page) or My profile (everything else).
+                    $ownTab = $ownProfile ? (request()->routeIs('employees.edit') ? 'edit' : (in_array(request('tab'), ['hrdocs', 'history'], true) ? request('tab') : 'view')) : null;
+                    $isActive = fn ($i) => match (true) {
+                        ($i[2] ?? '') === 'self' => $ownTab !== null && $ownTab === ($i['tab'] ?? 'edit'),
+                        $i[1] === 'my-profile' => $ownTab === 'view' || request()->routeIs('my-profile'),
+                        default => ! ($ownProfile && $i[1] === 'employees') && request()->routeIs(...$routesOf($i)),
+                    };
+                    $linkTo = fn ($i) => route($i[1], array_filter([$i['params'] ?? null, ...(isset($i['tab']) ? ['tab' => $i['tab']] : [])], fn ($v) => $v !== null));
                 @endphp
                 @foreach ($groups as $group)
                     @php
-                        $items = collect($group['items'])->filter(fn ($i) => $i[2] === '' || $user->can($i[2]));
+                        $items = collect($group['items'])->filter(fn ($i) => $i[2] === '' || ($i[2] === 'self' ? $myEmployee !== null && ! $user->can('employees.view') : $user->can($i[2])));
                         $current = $items->contains(fn ($i) => $isActive($i));
                     @endphp
                     @php $slug = \Illuminate\Support\Str::slug($group['label']); $open = $current || ($_COOKIE['nav_g_'.$slug] ?? '') === '1'; @endphp
@@ -143,7 +158,7 @@
                                         </div>
                                         @continue
                                     @endif
-                                    <a href="{{ route($item[1]) }}" wire:navigate
+                                    <a href="{{ $linkTo($item) }}" wire:navigate
                                        class="relative flex items-center rounded-lg py-2 pl-5 pr-3 text-[13px] transition {{ $active ? 'bg-brand/90 font-semibold text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}"
                                        @if ($active) aria-current="page" @endif>
                                         <span class="absolute left-1.5 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full {{ $active ? 'bg-white' : 'bg-white/25' }}"></span>
@@ -212,5 +227,38 @@
         </div>
     </div>
 @endauth
+{{-- Lower-right notifications (saving drafts, uploads, …). See resources/js/toasts.js. --}}
+<div x-data class="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2" aria-live="polite" aria-atomic="false">
+    <template x-for="t in $store.toasts.items" :key="t.id">
+        <div class="pointer-events-auto overflow-hidden rounded-xl border bg-white shadow-lg ring-1 ring-black/5"
+             :class="{ 'border-green-200': t.type === 'success', 'border-red-200': t.type === 'error', 'border-amber-200': t.type === 'warning', 'border-slate-200': ['loading', 'info'].includes(t.type) }"
+             x-transition:enter="transition ease-out duration-200" x-transition:enter-start="translate-y-2 opacity-0" x-transition:enter-end="translate-y-0 opacity-100"
+             :role="t.type === 'error' ? 'alert' : 'status'">
+            <div class="flex items-start gap-3 px-4 py-3">
+                <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center" aria-hidden="true">
+                    <svg x-show="t.type === 'loading'" class="h-5 w-5 animate-spin text-[var(--brand)]" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".2" stroke-width="3"/><path d="M21 12a9 9 0 00-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+                    <svg x-show="t.type === 'success'" class="h-5 w-5 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/></svg>
+                    <svg x-show="t.type === 'error'" class="h-5 w-5 text-red-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg>
+                    <svg x-show="t.type === 'warning' || t.type === 'info'" class="h-5 w-5" :class="t.type === 'warning' ? 'text-amber-600' : 'text-[var(--brand)]'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.01"/></svg>
+                </span>
+                <div class="min-w-0 flex-1">
+                    <p class="text-sm font-semibold text-slate-900" x-text="t.title"></p>
+                    <p x-show="t.message" class="mt-0.5 break-words text-xs text-slate-600" x-text="t.message"></p>
+                </div>
+                <button type="button" @click="$store.toasts.close(t.id)" class="-mr-1 -mt-1 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Dismiss">
+                    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+            </div>
+            {{-- Running bar while busy; known upload progress; countdown before it closes itself. --}}
+            <div class="h-1 w-full bg-slate-100">
+                <div x-show="t.type === 'loading' && t.progress === null" class="toast-indeterminate h-full w-1/3 bg-[var(--brand)]"></div>
+                <div x-show="t.type === 'loading' && t.progress !== null" class="h-full bg-[var(--brand)] transition-all" x-effect="$el.style.width = (t.progress || 0) + '%'"></div>
+                <div x-show="t.type !== 'loading'" class="h-full origin-left"
+                     :class="{ 'bg-green-500': t.type === 'success', 'bg-red-500': t.type === 'error', 'bg-amber-500': t.type === 'warning', 'bg-[var(--brand)]': t.type === 'info' }"
+                     x-effect="$el.style.transition = t.countdown ? `transform ${t.duration}ms linear` : 'none'; $el.style.transform = t.countdown ? 'scaleX(0)' : 'scaleX(1)'"></div>
+            </div>
+        </div>
+    </template>
+</div>
 </body>
 </html>

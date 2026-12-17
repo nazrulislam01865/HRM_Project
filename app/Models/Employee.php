@@ -128,8 +128,10 @@ class Employee extends Model
             'Employment History' => (bool) $profile?->isSectionSaved('employment'),
             'Documents' => (bool) $profile?->isSectionSaved('documents'),
             'Submit profile' => (bool) $profile?->submitted_at,
-            // Done when every assigned HR document is accepted (nothing assigned counts as done).
-            'Accept HR documents' => ! $this->documents()->whereNull('accepted_at')->exists(),
+            // Done when every assigned HR document is accepted (nothing assigned counts as done); documents
+            // still waiting for the profile check count as not done yet.
+            'Accept HR documents' => ! $this->documents()->whereNull('accepted_at')->exists()
+                && ! $this->hasMany(EmployeeDocument::class)->where('status', 'scheduled')->exists(),
         ];
     }
 
@@ -149,7 +151,7 @@ class Employee extends Model
             return 'Profile submitted';
         }
 
-        return $this->user_id ? 'Profile in progress' : 'Invitation pending';
+        return $this->user_id ? 'Profile in progress' : 'Not invited yet';
     }
 
     public static function nextCode(int $companyId): string

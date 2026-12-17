@@ -115,27 +115,39 @@ class DocumentLibrary extends Component
         $employee = Employee::with('user')->findOrFail($this->assignEmployeeId);
         $templates = HrDocument::whereIn('id', $this->assignIds)->orderBy('title')->get();
 
-        // Every variable has to come from the employee record here; others need the full assign page.
-        $missing = [];
-        foreach ($templates->where('source', 'text') as $t) {
-            $blank = array_keys(array_filter($service->defaults($employee, $service->keys($t->content)), fn ($v) => trim($v) === ''));
-            if ($blank) {
-                $missing[] = $t->title.' needs '.implode(', ', array_map([$service, 'label'], $blank));
+        // Templates whose values all come from the employee record go out now. The others need values HR
+        // types in (custom variables): they become drafts and open on the Assign page to fill in and send.
+        $review = [];
+        $ready = $templates->reject(function ($t) use ($service, $employee, &$review) {
+            if ($t->source !== 'text') {
+                return false;
             }
-        }
-        if ($missing) {
-            throw ValidationException::withMessages(['assignIds' => implode('; ', $missing).'. These values are not on '.$employee->display_name.'’s record, so assign those templates with “Fill in values”.']);
-        }
+            $blank = array_filter($service->defaults($employee, $service->keys($t->content)), fn ($v) => trim($v) === '');
+            if ($blank) {
+                [$draft] = $service->assign($t, $employee, null, null, ['status' => 'draft', 'due_at' => $this->assignDue, 'remind_before_due' => true]);
+                if ($draft) {
+                    $review[] = $draft->id;
+                }
+            }
+
+            return (bool) $blank;
+        });
 
         $created = $skipped = $mailed = 0;
-        foreach ($templates as $t) {
+        foreach ($ready as $t) {
             [$assignment, $sent] = $service->assign($t, $employee, null, null, ['due_at' => $this->assignDue, 'remind_before_due' => true]);
             $assignment ? $created++ : $skipped++;
             $mailed += $sent ? 1 : 0;
         }
 
-        session()->flash('status', "Assigned {$created} ".Str::plural('document', $created)." to {$employee->display_name}".($mailed ? ', email sent' : '').'.'
-            .($skipped ? " {$skipped} ".Str::plural('was', $skipped).' already assigned and skipped.' : ''));
+        $note = ($created ? "Assigned {$created} ".Str::plural('document', $created)." to {$employee->display_name}".($mailed ? ', email sent' : '').'.' : '')
+            .($skipped ? " {$skipped} ".Str::plural('was', $skipped).' already assigned and skipped.' : '');
+        if ($review) {
+            session()->flash('status', trim($note.' '.(count($review) === 1 ? 'One document needs' : count($review).' documents need').' values only you can enter. Fill them in and send.'));
+
+            return $this->redirectRoute('documents.assign', ['draft' => $review[0], 'queue' => implode(',', array_slice($review, 1)) ?: null, 'step' => 1, 'of' => count($review)], navigate: true);
+        }
+        session()->flash('status', trim($note));
 
         return $this->redirectRoute('documents.tracking', navigate: true);
     }
@@ -184,12 +196,13 @@ class DocumentLibrary extends Component
         }
         $service = app(DocumentService::class);
         if ($format === 'docx') {
-            $bytes = $service->docx($doc->title, (string) $doc->content, $doc->is_html);
+            $bytes = $service->docx($doc->title, (string) $doc->content, $doc->is_html, null, null, $doc->footer, $doc->version);
 
             return response()->streamDownload(fn () => print ($bytes), Str::slug($doc->title).'.docx', ['Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']);
         }
         $employee = new Employee(['display_name' => 'Employee name', 'employee_code' => '—']);
-        $bytes = $service->pdf($doc->title, $doc->version, (string) $doc->content, $employee, null, $doc->is_html);
+        $bytes = $service->pdf($doc->title, $doc->version, (string) $doc->content, $employee, null, $doc->is_html,
+            $service->fillFooter($doc->footer, $service->defaults($employee, $service->footerKeys($doc->footer)), $doc->title, $doc->version));
 
         return response()->streamDownload(fn () => print ($bytes), Str::slug($doc->title).'-template.pdf', ['Content-Type' => 'application/pdf']);
     }

@@ -43,7 +43,7 @@
 
     <section class="card p-0">
         <div class="flex gap-2 overflow-x-auto border-b border-slate-200 px-4 text-sm" role="tablist">
-            @foreach (['all' => 'All Assignments', 'pending' => 'Pending', 'responses' => 'Needs HR Response', 'replied' => 'HR Replied', 'completed' => 'Completed', 'overdue' => 'Overdue', 'drafts' => 'Drafts / Revoked'] as $key => $label)
+            @foreach (['all' => 'All Assignments', 'pending' => 'Pending', 'responses' => 'Needs HR Response', 'replied' => 'HR Replied', 'completed' => 'Completed', 'overdue' => 'Overdue', 'drafts' => 'Drafts / Waiting / Revoked'] as $key => $label)
                 <button type="button" role="tab" aria-selected="{{ $tab === $key ? 'true' : 'false' }}" wire:click="setTab('{{ $key }}')" @class(['tab inline-flex items-center gap-1.5 whitespace-nowrap', 'tab-active' => $tab === $key])>
                     {{ $label }}
                     <span @class(['rounded-full px-1.5 py-px text-[11px] font-semibold', 'bg-[var(--brand)] text-white' => $tab === $key, 'bg-slate-100 text-slate-600' => $tab !== $key, 'bg-red-100 text-red-700' => $tab !== $key && in_array($key, ['overdue', 'responses'], true) && $counts[$key]])>{{ $counts[$key] }}</span>
@@ -105,15 +105,16 @@
                     'overdue' => $doc->requires_signature ? 'Awaiting signature' : 'Awaiting acknowledgment',
                     'declined' => ($doc->response_type === 'decline' ? 'Employee declined: “' : 'Employee asked: “').\Illuminate\Support\Str::limit((string) $doc->employee_comment, 60).'”',
                     'draft' => 'Not sent yet',
+                    'scheduled' => $doc->waitingFor() === 'login' ? 'Sends when '.$doc->employee?->first_name.' is invited to the portal' : 'Sends automatically when '.$doc->employee?->first_name.' submits their profile',
                     'revoked' => $doc->messages->contains('kind', 'withdrawn') ? 'Withdrawn by HR after the employee responded' : 'Revoked',
                     default => ($doc->requires_signature ? 'Employee: Pending • HR: Ready' : ($doc->viewed_at ? 'Employee: Opened' : 'Employee: Not opened')).($doc->reminded_at ? ' • Reminded '.$doc->reminded_at->format('j M') : ''),
                 };
             };
         @endphp
 
-        <div class="tracking-compact max-h-[70vh] overflow-auto px-4">
+        <div class="tracking-compact px-4 md:max-h-[70vh] md:overflow-auto">
             {{-- Fixed column widths: expanding or collapsing a group must not reflow the table. --}}
-            <table class="w-full min-w-[1080px] table-fixed rounded-lg border border-slate-200">
+            <table class="table-stack w-full rounded-lg border border-slate-200 md:min-w-[1080px] md:table-fixed">
                 <colgroup>
                     <col class="w-[30%]"><col class="w-[11%]"><col class="w-[11%]"><col class="w-[14%]"><col class="w-[15%]"><col class="w-[19%]">
                 </colgroup>
@@ -133,7 +134,7 @@
                         @endphp
                         <tbody wire:key="grp-{{ $employee->id }}" class="border-t border-slate-200">
                             <tr @class(['bg-blue-50/40' => $open])>
-                                <td class="td">
+                                <td class="td stack-title">
                                     <div class="flex items-center gap-3">
                                         <button type="button" wire:click="toggle({{ $employee->id }})" class="rounded p-1 text-slate-500 hover:bg-slate-100" aria-expanded="{{ $open ? 'true' : 'false' }}" aria-label="{{ $open ? 'Collapse' : 'Expand' }} {{ $employee->display_name }}">
                                             <svg class="h-4 w-4 transition-transform {{ $open ? '' : '-rotate-90' }}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
@@ -146,22 +147,24 @@
                                     </div>
                                 </td>
                                 @php $deadline = $employee->deadline(); @endphp
-                                <td class="td whitespace-nowrap text-slate-700">{{ $docs->max('assigned_at')?->format('j M Y') ?? '—' }}</td>
-                                <td @class(['td whitespace-nowrap', 'font-medium text-red-600' => $waiting && $deadline->isPast()])>{{ $deadline->format('j M Y') }}</td>
-                                <td class="td">
-                                    <div class="flex flex-wrap gap-1.5">
-                                        @foreach (['completed' => ['Completed', 'bg-green-50 text-green-700 ring-green-200'], 'pending' => ['Pending', 'bg-amber-50 text-amber-700 ring-amber-200'], 'overdue' => ['Overdue', 'bg-red-50 text-red-700 ring-red-200'], 'declined' => ['Need Response', 'bg-purple-50 text-purple-700 ring-purple-200'], 'draft' => ['Draft', 'bg-slate-100 text-slate-600 ring-slate-200'], 'revoked' => ['Revoked', 'bg-slate-100 text-slate-600 ring-slate-200']] as $state => [$label, $classes])
+                                <td class="td whitespace-nowrap text-slate-700" data-label="Assigned">{{ $docs->max('assigned_at')?->format('j M Y') ?? '—' }}</td>
+                                <td data-label="Deadline" @class(['td whitespace-nowrap', 'font-medium text-red-600' => $waiting && $deadline->isPast()])>{{ $deadline->format('j M Y') }}</td>
+                                <td class="td" data-label="Status">
+                                    <div class="flex flex-wrap justify-end gap-1.5 md:justify-start">
+                                        @foreach (['completed' => ['Completed', 'bg-green-50 text-green-700 ring-green-200'], 'pending' => ['Pending', 'bg-amber-50 text-amber-700 ring-amber-200'], 'overdue' => ['Overdue', 'bg-red-50 text-red-700 ring-red-200'], 'declined' => ['Need Response', 'bg-purple-50 text-purple-700 ring-purple-200'], 'draft' => ['Draft', 'bg-slate-100 text-slate-600 ring-slate-200'], 'scheduled' => ['Waiting', 'bg-sky-50 text-sky-700 ring-sky-200'], 'revoked' => ['Revoked', 'bg-slate-100 text-slate-600 ring-slate-200']] as $state => [$label, $classes])
                                             @if ($summary->get($state))<span class="pill {{ $classes }}">{{ $summary->get($state) }} {{ $label }}</span>@endif
                                         @endforeach
                                         @if ($hrReplied)<span class="pill bg-blue-50 text-blue-700 ring-blue-200" title="HR answered a question or decline">{{ $hrReplied }} HR Replied</span>@endif
                                     </div>
                                 </td>
-                                @php $sentCount = $docs->whereNotIn('status', ['draft', 'revoked'])->count(); $signed = $summary->get('completed', 0); @endphp
-                                <td class="td text-slate-600">
+                                @php $sentCount = $docs->whereNotIn('status', ['draft', 'revoked', 'scheduled'])->count(); $signed = $summary->get('completed', 0); @endphp
+                                <td class="td text-slate-600" data-label="Signed">
+                                    <div class="w-32 max-w-full text-left">
                                     <span class="text-xs">{{ $signed }} of {{ $sentCount }} signed</span>
                                     <span class="mt-1 block h-1.5 w-full max-w-[8rem] overflow-hidden rounded-full bg-slate-100" aria-hidden="true"><span class="block h-full rounded-full bg-green-500" style="width: {{ $sentCount ? round($signed / $sentCount * 100) : 0 }}%"></span></span>
+                                    </div>
                                 </td>
-                                <td class="td">
+                                <td class="td stack-actions">
                                     <div class="flex items-center justify-end gap-1">
                                         @if ($waiting)
                                             <button type="button" wire:click="remindEmployee({{ $employee->id }})" class="btn whitespace-nowrap px-2.5 py-1 text-xs" title="Remind about {{ $waiting }} unsigned {{ Str::plural('document', $waiting) }}">Remind{{ $waiting > 1 ? ' all' : '' }}</button>
@@ -181,14 +184,14 @@
                             @endif
                         </tbody>
                     @empty
-                        <tbody><tr><td colspan="6" class="td py-10 text-center text-slate-500">No assignments here.</td></tr></tbody>
+                        <tbody><tr><td colspan="6" class="td stack-title py-10 text-center text-slate-500">No assignments here.</td></tr></tbody>
                     @endforelse
                 @else
                     <tbody class="divide-y divide-slate-100">
                         @forelse ($rows as $doc)
                             @include('livewire.partials.tracking-row', ['doc' => $doc, 'nested' => false, 'progress' => $progress])
                         @empty
-                            <tr><td colspan="6" class="td py-10 text-center text-slate-500">No assignments here.</td></tr>
+                            <tr><td colspan="6" class="td stack-title py-10 text-center text-slate-500">No assignments here.</td></tr>
                         @endforelse
                     </tbody>
                 @endif

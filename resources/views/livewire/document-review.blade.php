@@ -8,6 +8,7 @@
         'declined' => ['Clarification Requested', 'bg-purple-50 text-purple-700 ring-purple-200'],
         'revoked' => ['Revoked by HR', 'bg-slate-100 text-slate-600 ring-slate-200'],
         'draft' => ['Draft (not sent)', 'bg-slate-100 text-slate-600 ring-slate-200'],
+        'scheduled' => ['Waiting for '.$doc->waitingFor().' (not sent)', 'bg-sky-50 text-sky-700 ring-sky-200'],
         default => ['Action Required'.($doc->due_at ? ' • Due '.$doc->due_at->format('j M Y') : ''), 'bg-amber-50 text-amber-700 ring-amber-200'],
     };
 @endphp
@@ -58,10 +59,8 @@
                 @if ($doc->source === 'text')
                     <div :style="`zoom: ${zoom / 100}`">
                         <div class="doc-page min-h-0" x-ref="page">
-                            <p class="doc-head flex items-center gap-2">
-                                <span class="flex h-6 w-6 items-center justify-center rounded bg-brand text-[10px] font-bold text-white">{{ strtoupper(substr($company ?: 'HR', 0, 2)) }}</span>
-                                {{ strtoupper($company) }} &nbsp;|&nbsp; {{ strtoupper($doc->title) }}
-                            </p>
+                            <x-doc.head :company="$doc->employee->company" :title="$doc->title" />
+
                             <div class="doc-body">{{ $body }}</div>
 
                             <div class="mt-10 text-sm">
@@ -82,6 +81,7 @@
                                 <p>{{ $employee->display_name }}</p>
                                 <p>Date: {{ $state === 'completed' ? $doc->accepted_at->format('j M Y') : ($canSign ? now()->format('j M Y') : '________________') }}</p>
                             </div>
+                            @if ($doc->footer)<x-doc.foot :footer="$doc->footer" />@endif
                         </div>
                     </div>
                 @elseif (str_ends_with(strtolower((string) $doc->file_name), '.pdf'))
@@ -126,6 +126,8 @@
                             @can('documents.manage')
                                 <a href="{{ route('documents.respond', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn-primary mt-3">Respond to employee</a>
                             @endcan
+                        @elseif ($state === 'scheduled')
+                            <p>Not sent yet. {{ $doc->waitingFor() === 'login' ? 'It goes out when HR invites '.$employee->display_name.' to the portal.' : 'It goes out automatically once HR has checked '.$employee->display_name.'’s submitted profile.' }}</p>
                         @elseif (in_array($state, ['revoked', 'draft'], true))
                             <p>This document is not open for signing.</p>
                         @else
@@ -167,7 +169,7 @@
 
                         <div x-show="method === 'upload'" x-cloak>
                             <label class="label">Signature image (PNG or JPG, max 2 MB)</label>
-                            <x-file-upload wire-model="signatureImage" accept="image/png,image/jpeg" hint="A photo or scan of your handwritten signature on a plain background" />
+                            <x-file-upload wire-model="signatureImage" :selected="$signatureImage" accept="image/png,image/jpeg" hint="A photo or scan of your handwritten signature on a plain background" />
                             @if ($imagePreview)
                                 <div class="mt-3 flex justify-center rounded-lg border border-dashed border-slate-300 p-3"><img src="{{ $imagePreview }}" alt="Signature preview" class="max-h-20"></div>
                             @endif

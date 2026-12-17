@@ -177,6 +177,13 @@ class ProfileChangeReview extends Component
             'decided_at' => $pending === 0 ? now() : null,
         ]);
 
+        // Nothing of this employee's is left to check: documents waiting for their details can go out
+        // (whichever request was decided last, so a correction sent meanwhile cannot leave them stuck).
+        if ($pending === 0 && $request->employee->profile?->submitted_at
+            && ! $request->employee->changeRequests()->where('status', 'pending')->exists()) {
+            app(\App\Services\DocumentService::class)->releaseWaiting($request->employee);
+        }
+
         if ($request->employee->user && $pending === 0) {
             DatabaseNotification::forceCreate([
                 'id' => (string) Str::uuid(), 'type' => 'profile-change-decided',

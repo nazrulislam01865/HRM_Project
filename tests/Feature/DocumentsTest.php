@@ -89,8 +89,11 @@ test('assigning documents from the add employee form', function () {
     $template = makeTemplate($company);
     test()->actingAs(makeUser($company, ['employees.manage']));
 
-    Livewire::test(EmployeeForm::class)->set(validEmployee($dept, $pos))->set('documentIds', [$template->id])->call('save')->assertHasNoErrors();
-    expect(EmployeeDocument::count())->toBe(1);
+    $form = Livewire::test(EmployeeForm::class)->set(validEmployee($dept, $pos))->set('documentIds', [$template->id]);
+    $form->call('save')->assertHasErrors('documentIds');
+    expect(EmployeeDocument::count())->toBe(0);
+    $form->call('confirmReview')->call('save')->assertHasNoErrors();
+    expect(EmployeeDocument::count())->toBe(1)->and(EmployeeDocument::first()->status)->toBe('sent');
 });
 
 test('work phone sits right after work email on the add form', function () {
@@ -379,12 +382,15 @@ test('library assign modal assigns several templates to one employee', function 
     test()->actingAs(makeUser($company, ['documents.manage']));
 
     $c = Livewire::test(\App\Livewire\DocumentLibrary::class)->call('openAssign', $nda->id)->assertSet('assignIds', [(string) $nda->id]);
-    $c->set('assignIds', [(string) $nda->id, (string) $needsSalary->id])->set('assignEmployeeId', $employee->id)->call('assignDocuments')->assertHasErrors('assignIds');
-    expect(EmployeeDocument::count())->toBe(0);
-
-    $c->set('assignIds', [(string) $nda->id, (string) $policy->id])->call('assignDocuments')->assertHasNoErrors()->assertRedirect(route('documents.tracking'));
+    $c->set('assignIds', [(string) $nda->id, (string) $policy->id])->set('assignEmployeeId', $employee->id)->call('assignDocuments')->assertHasNoErrors()->assertRedirect(route('documents.tracking'));
     expect(EmployeeDocument::where('employee_id', $employee->id)->pluck('title')->sort()->values()->all())->toBe(['NDA', 'Policy'])
         ->and(EmployeeDocument::first()->due_at->toDateString())->toBe(now()->addDays(7)->toDateString());
+
+    // A template with a value only HR can type is not refused: it becomes a draft and opens for review.
+    $c->set('assignIds', [(string) $needsSalary->id])->call('assignDocuments')->assertHasNoErrors();
+    $draft = EmployeeDocument::where('title', 'Offer')->firstOrFail();
+    expect($draft->status)->toBe('draft');
+    $c->assertRedirect(route('documents.assign', ['draft' => $draft->id, 'step' => 1, 'of' => 1]));
 });
 
 test('create new version copies a template as a draft with the next version', function () {

@@ -61,6 +61,19 @@
                                 <div>
                                     @if ($type === 'textarea')
                                         <textarea id="f-{{ $key }}" wire:model="data.{{ $key }}" rows="2" class="input"></textarea>
+                                    @elseif ($type === 'phone')
+                                        {{-- Emergency contacts may live elsewhere, so only the person's own numbers follow their country. --}}
+                                        <x-phone-input wire-model="data.{{ $key }}" id="f-{{ $key }}" :required="$required"
+                                            :country="($data['present_country'] ?? '') ?: ($employee->work_country ?? null)"
+                                            :country-field="$key === 'emergency_phone' ? null : 'f-present_country'" />
+                                    @elseif ($type === 'country')
+                                        <select id="f-{{ $key }}" wire:model="data.{{ $key }}" class="input">
+                                            <option value="">Select country</option>
+                                            @if (($data[$key] ?? '') !== '' && ! array_key_exists($data[$key], config('countries')))
+                                                <option value="{{ $data[$key] }}">{{ $data[$key] }}</option>
+                                            @endif
+                                            @foreach (array_keys(config('countries')) as $name)<option>{{ $name }}</option>@endforeach
+                                        </select>
                                     @else
                                         <input id="f-{{ $key }}" type="{{ $type === 'text' ? 'text' : $type }}" wire:model="data.{{ $key }}" class="input">
                                     @endif
@@ -85,112 +98,113 @@
                     :remove-method="$employee->photo_path ? 'removePhoto' : null" />
             </section>
 
-        @elseif ($tab === 'education')
+        @elseif ($tab === 'education' || $tab === 'employment')
+            @php
+                $isEdu = $tab === 'education';
+                $rows = $isEdu ? $education : $employment;
+                $thisYear = (int) now()->year;
+                $req = '<span class="text-red-600">*</span>';
+                // Field layout follows the prototype: one card per entry, fields in rows of up to three.
+                $groups = $isEdu
+                    ? [['degree', 'institution', 'field'], ['start_year', 'end_year'], ['location', 'grade', 'activities']]
+                    : [['company', 'title', 'employment_type'], ['start_date', 'end_date'], ['country', 'city', 'industry'], ['description', 'achievements']];
+                $fields = $isEdu ? [
+                    'degree' => ['Qualification', true, 'text', 'e.g. BSc in Computer Science'],
+                    'institution' => ['Institution', true, 'text', ''],
+                    'field' => ['Field of study', true, 'text', ''],
+                    'start_year' => ['Start year', true, 'year', range($thisYear, 1960)],
+                    'end_year' => ['Completion year (or expected)', true, 'year', range($thisYear + 6, 1960)],
+                    'location' => ['Institution location', true, 'text', 'City, country'],
+                    'grade' => ['Grade or result', true, 'text', 'e.g. CGPA 3.60 / 4.00'],
+                    'activities' => ['Activities or achievements', false, 'textarea', ''],
+                ] : [
+                    'company' => ['Employer', true, 'text', ''],
+                    'title' => ['Position', true, 'text', ''],
+                    'employment_type' => ['Employment type', false, 'select', ['Full-time', 'Part-time', 'Contract', 'Internship', 'Freelance']],
+                    'start_date' => ['Start date', true, 'date', ''],
+                    'end_date' => ['End date', false, 'date', 'Leave empty if you still work here'],
+                    'country' => ['Work country', false, 'text', ''],
+                    'city' => ['City / region', false, 'text', ''],
+                    'industry' => ['Industry', false, 'text', ''],
+                    'description' => ['Responsibilities', false, 'textarea', ''],
+                    'achievements' => ['Achievements', false, 'textarea', ''],
+                ];
+                $list = $isEdu ? 'education' : 'employment';
+                $noneProp = $isEdu ? 'noEducation' : 'noEmployment';
+            @endphp
             <section class="card mb-4">
-                <div class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                    <h3 class="font-semibold text-slate-900">Education</h3>
-                    <button type="button" wire:click="addEducation" class="btn">＋ Add education</button>
+                <div class="mb-4 border-b border-slate-100 pb-3">
+                    <h3 class="font-semibold text-slate-900">{{ $isEdu ? 'Education' : 'Employment History' }}</h3>
+                    <p class="mt-0.5 text-sm text-slate-500">
+                        {{ $isEdu ? 'Add each qualification, starting with the most recent. Upload the certificate or transcript for each one.' : 'Add your previous jobs, starting with the most recent. Upload payslips, release or experience letters if you have them.' }}
+                        Fields marked {!! $req !!} are required.
+                    </p>
                 </div>
-                @if ($education === [])
-                    <p class="py-4 text-sm text-slate-500">No education added. Use “Add education”, or save the tab empty if you have none to add. Every field of an added entry is required.</p>
-                @else
-                    <div class="overflow-x-auto rounded-lg border border-slate-200">
-                        <table class="min-w-[1500px] divide-y divide-slate-200 text-sm">
-                            <thead class="bg-slate-50"><tr>
-                                <th class="th">Qualification *</th><th class="th">Institution *</th><th class="th">Field of study *</th>
-                                <th class="th">Start year *</th><th class="th">Completion year *</th><th class="th">Institution location *</th>
-                                <th class="th">Grade or result *</th><th class="th">Activities or achievements *</th>
-                                <th class="th min-w-[18rem]">Certificates</th><th class="th" aria-label="Remove"></th>
-                            </tr></thead>
-                            <tbody class="divide-y divide-slate-100 align-top">
-                                @foreach ($education as $i => $edu)
-                                    <tr wire:key="edu-{{ $i }}">
-                                        <td class="td"><input wire:model="education.{{ $i }}.degree" placeholder="e.g. BBA" aria-label="Qualification" class="{{ $cell }}">@error("education.$i.degree")<p class="error">{{ $message }}</p>@enderror</td>
-                                        <td class="td"><input wire:model="education.{{ $i }}.institution" aria-label="Institution" class="{{ $cell }}">@error("education.$i.institution")<p class="error">{{ $message }}</p>@enderror</td>
-                                        <td class="td"><input wire:model="education.{{ $i }}.field" aria-label="Field of study" class="{{ $cell }}">@error("education.$i.field")<p class="error">{{ $message }}</p>@enderror</td>
-                                        <td class="td"><input wire:model="education.{{ $i }}.start_year" maxlength="4" inputmode="numeric" placeholder="YYYY" aria-label="Start year" class="{{ $cell }} min-w-[5.5rem]">@error("education.$i.start_year")<p class="error">{{ $message }}</p>@enderror</td>
-                                        <td class="td"><input wire:model="education.{{ $i }}.end_year" maxlength="4" inputmode="numeric" placeholder="YYYY" aria-label="Completion year" class="{{ $cell }} min-w-[5.5rem]">@error("education.$i.end_year")<p class="error">{{ $message }}</p>@enderror</td>
-                                        <td class="td"><input wire:model="education.{{ $i }}.location" aria-label="Institution location" class="{{ $cell }}">@error("education.$i.location")<p class="error">{{ $message }}</p>@enderror</td>
-                                        <td class="td"><input wire:model="education.{{ $i }}.grade" placeholder="e.g. CGPA 3.6" aria-label="Grade or result" class="{{ $cell }}">@error("education.$i.grade")<p class="error">{{ $message }}</p>@enderror</td>
-                                        <td class="td"><textarea wire:model="education.{{ $i }}.activities" rows="1" aria-label="Activities or achievements" class="{{ $cell }} min-w-[12rem]"></textarea>@error("education.$i.activities")<p class="error">{{ $message }}</p>@enderror</td>
-                                        <td class="td">
-                                            @include('livewire.partials.profile.files', ['files' => $edu['files'] ?? [], 'remove' => ['list' => 'education', 'index' => $i]])
-                                            <div class="mt-2 flex items-center gap-1.5">
-                                                <select wire:model="eduKind.{{ $i }}" aria-label="File type" class="rounded-md border border-slate-300 px-1.5 py-1 text-xs">
-                                                    @foreach (\App\Models\EmployeeProfile::EDUCATION_FILE_KINDS as $kind)<option>{{ $kind }}</option>@endforeach
-                                                </select>
-                                                <label class="btn relative cursor-pointer px-2 py-1 text-xs">＋ Upload
-                                                    <input type="file" wire:model="eduFile.{{ $i }}" accept="{{ $accept }}" class="sr-only">
-                                                </label>
-                                                <span wire:loading wire:target="eduFile.{{ $i }}" class="text-xs text-slate-500">Uploading…</span>
-                                            </div>
-                                            @error("eduFile.$i")<p class="error">{{ $message }}</p>@enderror
-                                        </td>
-                                        <td class="td"><button type="button" wire:click="removeEducation({{ $i }})" wire:confirm="Remove this education entry?" class="text-sm text-red-600 hover:underline">Remove</button></td>
-                                    </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
-                    </div>
-                    <p class="mt-2 text-xs text-slate-500">↔ Scroll horizontally to see every column. Every field marked * must be filled in to save. Upload certificates or transcripts as PDF, Word, JPG or PNG (up to 10 MB each).</p>
-                @endif
-            </section>
 
-        @elseif ($tab === 'employment')
-            <section class="card mb-4">
-                <div class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                    <h3 class="font-semibold text-slate-900">Previous employment</h3>
-                    <button type="button" wire:click="addEmployment" class="btn">＋ Add employment</button>
-                </div>
-                @if ($employment === [])
-                    <p class="py-4 text-sm text-slate-500">No previous employment added. Save the tab empty if this is your first job.</p>
-                @else
-                    <div class="overflow-x-auto rounded-lg border border-slate-200">
-                        <table class="min-w-[1650px] divide-y divide-slate-200 text-sm">
-                            <thead class="bg-slate-50"><tr>
-                                <th class="th">Employer *</th><th class="th">Position *</th><th class="th">Employment type</th>
-                                <th class="th">Start date</th><th class="th">End date</th><th class="th">Work country</th>
-                                <th class="th">City / region</th><th class="th">Industry</th><th class="th">Responsibilities</th>
-                                <th class="th min-w-[20rem]">Payslip / resignation / recognition letters</th><th class="th" aria-label="Remove"></th>
-                            </tr></thead>
-                            <tbody class="divide-y divide-slate-100 align-top">
-                                @foreach ($employment as $i => $job)
-                                    <tr wire:key="emp-{{ $i }}">
-                                        <td class="td"><input wire:model="employment.{{ $i }}.company" aria-label="Employer" class="{{ $cell }}">@error("employment.$i.company")<p class="error">{{ $message }}</p>@enderror</td>
-                                        <td class="td"><input wire:model="employment.{{ $i }}.title" aria-label="Position" class="{{ $cell }}">@error("employment.$i.title")<p class="error">{{ $message }}</p>@enderror</td>
-                                        <td class="td">
-                                            <select wire:model="employment.{{ $i }}.employment_type" aria-label="Employment type" class="{{ $cell }}">
-                                                <option value="">—</option>
-                                                @foreach (['Full-time', 'Part-time', 'Contract', 'Internship', 'Freelance'] as $type)<option>{{ $type }}</option>@endforeach
+                @foreach ($rows as $i => $row)
+                    <fieldset wire:key="{{ $list }}-{{ $i }}" class="mb-4 min-w-0 rounded-xl border border-slate-200 p-4">
+                        <legend class="px-1.5 text-sm font-semibold text-slate-800">{{ $isEdu ? 'Education' : 'Job' }} {{ $i + 1 }}</legend>
+                        @foreach ($groups as $g => $keys)
+                            <div @class(['grid gap-x-4 gap-y-3 sm:grid-cols-2', 'lg:grid-cols-3' => count($keys) === 3, 'mt-3' => $g > 0])>
+                                @foreach ($keys as $key)
+                                    @php [$label, $required, $type, $extra] = $fields[$key]; $id = "{$list}-{$i}-{$key}"; @endphp
+                                    <div class="min-w-0">
+                                        <label for="{{ $id }}" class="label">{{ $label }} @if ($required){!! $req !!}@endif</label>
+                                        @if ($type === 'year')
+                                            <select id="{{ $id }}" wire:model="{{ $list }}.{{ $i }}.{{ $key }}" class="input">
+                                                <option value="">Select year</option>
+                                                @foreach ($extra as $y)<option value="{{ $y }}">{{ $y }}</option>@endforeach
                                             </select>
-                                        </td>
-                                        <td class="td"><input type="date" wire:model="employment.{{ $i }}.start_date" aria-label="Start date" class="{{ $cell }}">@error("employment.$i.start_date")<p class="error">{{ $message }}</p>@enderror</td>
-                                        <td class="td"><input type="date" wire:model="employment.{{ $i }}.end_date" aria-label="End date" class="{{ $cell }}">@error("employment.$i.end_date")<p class="error">{{ $message }}</p>@enderror</td>
-                                        <td class="td"><input wire:model="employment.{{ $i }}.country" aria-label="Work country" class="{{ $cell }}"></td>
-                                        <td class="td"><input wire:model="employment.{{ $i }}.city" aria-label="City or region" class="{{ $cell }}"></td>
-                                        <td class="td"><input wire:model="employment.{{ $i }}.industry" aria-label="Industry" class="{{ $cell }}"></td>
-                                        <td class="td"><textarea wire:model="employment.{{ $i }}.description" rows="1" aria-label="Responsibilities" class="{{ $cell }} min-w-[12rem]"></textarea></td>
-                                        <td class="td">
-                                            @include('livewire.partials.profile.files', ['files' => $job['files'] ?? [], 'remove' => ['list' => 'employment', 'index' => $i]])
-                                            <div class="mt-2 flex items-center gap-1.5">
-                                                <select wire:model="empKind.{{ $i }}" aria-label="File type" class="rounded-md border border-slate-300 px-1.5 py-1 text-xs">
-                                                    @foreach (\App\Models\EmployeeProfile::EMPLOYMENT_FILE_KINDS as $kind)<option>{{ $kind }}</option>@endforeach
-                                                </select>
-                                                <label class="btn relative cursor-pointer px-2 py-1 text-xs">＋ Upload
-                                                    <input type="file" wire:model="empFile.{{ $i }}" accept="{{ $accept }}" class="sr-only">
-                                                </label>
-                                                <span wire:loading wire:target="empFile.{{ $i }}" class="text-xs text-slate-500">Uploading…</span>
-                                            </div>
-                                            @error("empFile.$i")<p class="error">{{ $message }}</p>@enderror
-                                        </td>
-                                        <td class="td"><button type="button" wire:click="removeEmployment({{ $i }})" wire:confirm="Remove this employment entry?" class="text-sm text-red-600 hover:underline">Remove</button></td>
-                                    </tr>
+                                        @elseif ($type === 'select')
+                                            <select id="{{ $id }}" wire:model="{{ $list }}.{{ $i }}.{{ $key }}" class="input">
+                                                <option value="">Select…</option>
+                                                @foreach ($extra as $o)<option>{{ $o }}</option>@endforeach
+                                            </select>
+                                        @elseif ($type === 'textarea')
+                                            <textarea id="{{ $id }}" wire:model="{{ $list }}.{{ $i }}.{{ $key }}" rows="2" class="input"></textarea>
+                                        @else
+                                            <input id="{{ $id }}" type="{{ $type }}" wire:model="{{ $list }}.{{ $i }}.{{ $key }}" @if ($extra && $type === 'text') placeholder="{{ $extra }}" @endif class="input">
+                                            @if ($extra && $type === 'date')<p class="mt-1 text-xs text-slate-400">{{ $extra }}</p>@endif
+                                        @endif
+                                        @error("$list.$i.$key")<p class="error">{{ $message }}</p>@enderror
+                                    </div>
                                 @endforeach
-                            </tbody>
-                        </table>
-                    </div>
-                    <p class="mt-2 text-xs text-slate-500">↔ Scroll horizontally to see every column. Choose the file type, then upload payslips, resignation/release letters, experience certificates or recognition letters (PDF, Word, JPG or PNG, up to 10 MB each).</p>
+                            </div>
+                        @endforeach
+
+                        <div class="mt-4 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3">
+                            <p class="mb-2 text-sm font-medium text-slate-700">{{ $isEdu ? 'Certificates and transcripts' : 'Payslips, resignation / release or recognition letters' }}</p>
+                            @include('livewire.partials.profile.files', ['files' => $row['files'] ?? [], 'remove' => ['list' => $list, 'index' => $i]])
+                            <div class="mt-2 flex flex-wrap items-center gap-2">
+                                <select wire:model="{{ $isEdu ? 'eduKind' : 'empKind' }}.{{ $i }}" aria-label="File type" class="input h-8 w-auto py-1 text-xs">
+                                    @foreach ($isEdu ? \App\Models\EmployeeProfile::EDUCATION_FILE_KINDS : \App\Models\EmployeeProfile::EMPLOYMENT_FILE_KINDS as $kind)<option>{{ $kind }}</option>@endforeach
+                                </select>
+                                <label class="btn relative h-8 cursor-pointer px-3 py-1 text-xs">
+                                    <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5l5 5M4 16v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>
+                                    Upload file
+                                    <input type="file" wire:model="{{ $isEdu ? 'eduFile' : 'empFile' }}.{{ $i }}" accept="{{ $accept }}" class="sr-only">
+                                </label>
+                                <span class="text-xs text-slate-500">PDF, Word, JPG or PNG, up to 10 MB.</span>
+                            </div>
+                            @error(($isEdu ? 'eduFile' : 'empFile').".$i")<p class="error">{{ $message }}</p>@enderror
+                        </div>
+
+                        <div class="mt-3 flex justify-end">
+                            <button type="button" wire:click="{{ $isEdu ? 'removeEducation' : 'removeEmployment' }}({{ $i }})" wire:confirm="Remove {{ $isEdu ? 'education' : 'job' }} {{ $i + 1 }}?" class="rounded px-2 py-1 text-sm font-medium text-red-600 hover:bg-red-50">Remove {{ $isEdu ? 'education entry' : 'job' }}</button>
+                        </div>
+                    </fieldset>
+                @endforeach
+
+                @if ($rows === [])
+                    <label class="mb-3 flex items-center gap-2 text-sm text-slate-700">
+                        <input type="checkbox" wire:model="{{ $noneProp }}" class="h-4 w-4 rounded border-slate-300">
+                        {{ $isEdu ? 'I have no education to add' : 'I have no previous employment to add' }}
+                    </label>
+                    @error($noneProp)<p class="error -mt-2 mb-3">{{ $message }}</p>@enderror
                 @endif
+                <button type="button" wire:click="{{ $isEdu ? 'addEducation' : 'addEmployment' }}" class="btn">
+                    ＋ {{ $isEdu ? ($rows ? 'Add another education' : 'Add education') : ($rows ? 'Add another job' : 'Add previous job') }}
+                </button>
             </section>
 
         @else
@@ -219,43 +233,71 @@
                         <span class="pt-1 text-sm font-medium text-slate-600">Copy of NID / passport <span class="text-red-600">*</span></span>
                         <div>
                             @if ($profile->id_document_path && $idDocument)
-                                <p class="mb-2 text-sm text-slate-600"><span class="text-slate-400 line-through">{{ $profile->id_document_name }}</span> will be replaced by <strong>{{ $idDocument->getClientOriginalName() }}</strong> {{ $submitted ? 'once HR approves it' : 'when you save' }}. The old file is then deleted.</p>
+                                <p class="mb-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900"><strong>{{ $idDocument->getClientOriginalName() }}</strong> is ready but not saved yet. {{ $submitted ? 'Send the change request below' : 'Save this tab below' }} to replace <span class="line-through">{{ $profile->id_document_name }}</span>{{ $submitted ? '; the current file stays until HR approves the change' : '' }}.</p>
+                            @elseif ($profile->id_document_path && $pendingIdFile)
+                                <p class="mb-2 text-sm">Current file: <a href="{{ route('employees.id-document', $employee) }}" class="text-[var(--brand)] underline">{{ $profile->id_document_name }}</a> · <span class="text-amber-700">{{ $pendingIdFile }} is waiting for HR approval</span></p>
                             @elseif ($profile->id_document_path)
                                 <p class="mb-2 text-sm">Current file: <a href="{{ route('employees.id-document', $employee) }}" class="text-[var(--brand)] underline">{{ $profile->id_document_name }}</a></p>
                             @else
                                 <p class="mb-2 text-sm text-amber-700">Missing · required</p>
                             @endif
-                            <x-file-upload wire-model="idDocument" accept=".pdf,.png,.jpg,.jpeg" hint="Scan both sides of the NID, or the photo page of the passport, into one PDF, PNG or JPEG (up to 10 MB)." />
+                            <x-file-upload wire-model="idDocument" :selected="$idDocument" accept=".pdf,.png,.jpg,.jpeg" hint="Scan both sides of the NID, or the photo page of the passport, into one PDF, PNG or JPEG (up to 10 MB)." />
                         </div>
                     </div>
                 </div>
             </section>
 
             <section class="card mb-4 p-0">
-                <h3 class="border-b border-slate-100 px-5 py-4 font-semibold text-slate-900">Documents</h3>
+                <div class="border-b border-slate-100 px-5 py-4">
+                    <h3 class="font-semibold text-slate-900">Documents</h3>
+                    <p class="mt-0.5 text-sm text-slate-500">The documents HR needs for your role. Those marked <span class="text-red-600">*</span> are mandatory and must be uploaded before you can submit your profile.</p>
+                </div>
                 <div class="overflow-x-auto">
                     <table class="min-w-full divide-y divide-slate-200 text-sm">
                         <thead class="bg-slate-50"><tr><th class="th">Document</th><th class="th">Status</th><th class="th">Files</th><th class="th text-right">Upload</th></tr></thead>
                         <tbody class="divide-y divide-slate-100 align-top">
                             <tr>
                                 <td class="td font-medium">NID / Passport</td>
-                                <td class="td">@if ($profile->id_document_path)<span class="text-emerald-700">Uploaded</span>@else<span class="text-amber-700">Missing</span>@endif</td>
-                                <td class="td">@if ($profile->id_document_path)<a href="{{ route('employees.id-document', $employee) }}" class="text-[var(--brand)] hover:underline">{{ $profile->id_document_name }}</a>@else<span class="text-slate-400">No files</span>@endif</td>
+                                <td class="td">
+                                    @if ($idDocument)<span class="text-amber-700">New file not saved</span>
+                                    @elseif ($pendingIdFile)<span class="text-amber-700">Waiting for HR</span>
+                                    @elseif ($profile->id_document_path)<span class="text-emerald-700">Uploaded</span>
+                                    @else<span class="text-amber-700">Missing</span>@endif
+                                </td>
+                                <td class="td">
+                                    @if ($idDocument)
+                                        <span class="font-medium text-slate-800">{{ $idDocument->getClientOriginalName() }}</span>
+                                        @if ($profile->id_document_path)<span class="block text-xs text-slate-400">replaces <span class="line-through">{{ $profile->id_document_name }}</span></span>@endif
+                                    @elseif ($profile->id_document_path)
+                                        <a href="{{ route('employees.id-document', $employee) }}" class="text-[var(--brand)] hover:underline">{{ $profile->id_document_name }}</a>
+                                        @if ($pendingIdFile)<span class="block text-xs text-amber-700">New: {{ $pendingIdFile }} (waiting for HR approval)</span>@endif
+                                    @else<span class="text-slate-400">No files</span>@endif
+                                </td>
                                 <td class="td text-right text-xs text-slate-500">Use the card above</td>
                             </tr>
-                            @foreach (\App\Models\EmployeeProfile::ATTACHMENT_SLOTS as $slot => $label)
+                            @foreach ($docSlots as $slot => $doc)
+                                @php $has = ! empty($attachments[$slot]); @endphp
                                 <tr wire:key="slot-{{ $slot }}">
-                                    <td class="td font-medium">{{ $label }}</td>
-                                    <td class="td">@if (! empty($attachments[$slot]))<span class="text-emerald-700">Uploaded</span>@else<span class="text-slate-500">Optional</span>@endif</td>
+                                    <td class="td">
+                                        <span class="font-medium">{{ $doc['label'] }}</span>@if ($doc['level'] === 'mandatory') <span class="text-red-600" aria-hidden="true">*</span>@endif
+                                        @if ($doc['instructions'])<p class="text-xs text-slate-500">{{ $doc['instructions'] }}</p>@endif
+                                    </td>
+                                    <td class="td whitespace-nowrap">
+                                        @if ($has)<span class="text-emerald-700">Uploaded</span>
+                                        @elseif ($doc['level'] === 'mandatory')<span class="font-medium text-red-700">Mandatory</span>
+                                        @elseif ($doc['level'] === 'not_needed')<span class="text-slate-400">No longer needed</span>
+                                        @else<span class="text-slate-500">Optional</span>@endif
+                                    </td>
                                     <td class="td">
                                         @include('livewire.partials.profile.files', ['files' => $attachments[$slot] ?? [], 'remove' => ['list' => 'attachments', 'index' => $slot]])
                                         @error("attachmentFile.$slot")<p class="error">{{ $message }}</p>@enderror
                                     </td>
                                     <td class="td text-right">
-                                        <label class="btn relative cursor-pointer px-2 py-1 text-xs">{{ $slot === 'additional' || empty($attachments[$slot]) ? '＋ Upload' : 'Replace' }}
-                                            <input type="file" wire:model="attachmentFile.{{ $slot }}" accept="{{ $accept }}" class="sr-only">
-                                        </label>
-                                        <span wire:loading wire:target="attachmentFile.{{ $slot }}" class="block text-xs text-slate-500">Uploading…</span>
+                                        @if ($doc['level'] !== 'not_needed' || $has)
+                                            <label class="btn relative cursor-pointer px-2 py-1 text-xs">{{ $doc['multiple'] || ! $has ? '＋ Upload' : 'Replace' }}
+                                                <input type="file" wire:model="attachmentFile.{{ $slot }}" accept="{{ $accept }}" class="sr-only">
+                                            </label>
+                                        @endif
                                     </td>
                                 </tr>
                             @endforeach

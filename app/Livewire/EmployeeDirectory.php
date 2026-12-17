@@ -36,6 +36,12 @@ class EmployeeDirectory extends Component
     #[Url(except: 'all')]
     public string $chip = 'all';
 
+    /** newest | oldest | name | name_desc | code — newest added first unless HR picks another order. */
+    #[Url(except: 'newest')]
+    public string $sort = 'newest';
+
+    public const SORTS = ['newest' => 'Newest added first', 'oldest' => 'Oldest added first', 'name' => 'Name (A–Z)', 'name_desc' => 'Name (Z–A)', 'code' => 'Employee ID'];
+
     #[Url(as: 'view')]
     public string $layout = 'list';
 
@@ -96,7 +102,7 @@ class EmployeeDirectory extends Component
 
     public function export()
     {
-        $rows = $this->applyChip($this->filtered(), $this->chip)->with(['department', 'position'])->orderBy('employee_code')->get();
+        $rows = $this->sorted($this->applyChip($this->filtered(), $this->chip))->with(['department', 'position'])->get();
         AuditLog::record('Employee directory exported', 'Employee', null, ['rows' => $rows->count()]);
 
         // Keep a spreadsheet from running a cell as a formula.
@@ -115,6 +121,18 @@ class EmployeeDirectory extends Component
         }, 'employee-directory-'.now()->format('Ymd').'.csv', ['Content-Type' => 'text/csv']);
     }
 
+    /** Order of the list: by when each employee was added (the id breaks ties), name or employee ID. */
+    private function sorted(Builder $q): Builder
+    {
+        return match ($this->sort) {
+            'oldest' => $q->orderBy('employees.created_at')->orderBy('employees.id'),
+            'name' => $q->orderBy('display_name'),
+            'name_desc' => $q->orderByDesc('display_name'),
+            'code' => $q->orderBy('employee_code'),
+            default => $q->orderByDesc('employees.created_at')->orderByDesc('employees.id'),
+        };
+    }
+
     public static function statusLabel(string $status): string
     {
         return ['active' => 'Active', 'on_leave' => 'On Leave', 'pre_join' => 'Pre-join'][$status] ?? ucfirst($status);
@@ -122,9 +140,8 @@ class EmployeeDirectory extends Component
 
     public function render()
     {
-        $employees = $this->applyChip($this->filtered(), $this->chip)
+        $employees = $this->sorted($this->applyChip($this->filtered(), $this->chip))
             ->with(['department', 'position'])
-            ->orderBy('employee_code')
             ->paginate(in_array($this->perPage, [10, 20, 50]) ? $this->perPage : 10);
 
         $chipCounts = [];

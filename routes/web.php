@@ -78,12 +78,16 @@ Route::middleware('auth')->group(function () {
     });
     Route::get('/employee-documents/{employeeDocument}/file', function (EmployeeDocument $employeeDocument) {
         abort_unless(auth()->user()->can('view', $employeeDocument->employee), 403);
+        // Drafts, waiting and revoked documents were never sent: only HR may open them.
+        abort_unless($employeeDocument->status === 'sent' || auth()->user()->can('documents.manage'), 404);
         abort_unless($employeeDocument->file_path && Storage::disk('local')->exists($employeeDocument->file_path), 404);
 
         return Storage::disk('local')->download($employeeDocument->file_path, $employeeDocument->file_name);
     })->name('employee-documents.file')->whereNumber('employeeDocument');
     Route::get('/employee-documents/{employeeDocument}/download', function (EmployeeDocument $employeeDocument) {
         abort_unless(auth()->user()->can('view', $employeeDocument->employee) || auth()->user()->can('documents.manage'), 403);
+        // Drafts, waiting and revoked documents were never sent: only HR may open them.
+        abort_unless($employeeDocument->status === 'sent' || auth()->user()->can('documents.manage'), 404);
         [$bytes, $name] = app(\App\Services\DocumentService::class)->fileFor($employeeDocument, $employeeDocument->employee);
 
         return response($bytes, 200, [
@@ -130,10 +134,13 @@ Route::middleware('auth')->group(function () {
     Route::livewire('/employees/{employee}/edit', ProfileEdit::class)->name('employees.edit')->whereNumber('employee');
     Route::livewire('/employees', EmployeeDirectory::class)->name('employees')->middleware('can:employees.view');
     Route::livewire('/employees/create', EmployeeForm::class)->name('employees.create')->middleware('can:employees.manage');
+    Route::livewire('/employees/{employee}/work-details', EmployeeForm::class)->name('employees.work')->whereNumber('employee')->middleware('can:employees.manage');
     Route::livewire('/employees/{employee}', ProfileView::class)->name('employees.show')->whereNumber('employee');
     Route::livewire('/master-data', MasterData::class)->name('master-data')->middleware('can:master-data.manage');
     Route::livewire('/grades', \App\Livewire\Grades::class)->name('grades')->middleware('can:master-data.manage');
     Route::livewire('/document-types', \App\Livewire\DocumentTypes::class)->name('document-types')->middleware('can:master-data.manage');
+    Route::livewire('/document-setup', \App\Livewire\DocumentSetup::class)->name('document-setup')->middleware('can:master-data.manage');
+    Route::livewire('/document-requirements', \App\Livewire\DocumentRequirements::class)->name('document-requirements')->middleware('can:master-data.manage');
     Route::livewire('/role-assignments', \App\Livewire\RoleAssignment::class)->name('role-assignments')->middleware('can:employees.manage');
     Route::livewire('/company', CompanySetup::class)->name('company')->middleware('can:company.manage');
     Route::livewire('/roles', RoleManager::class)->name('roles')->middleware('can:roles.manage');

@@ -13,6 +13,7 @@ class EmployeeDocument extends Model
     use BelongsToCompany;
 
     protected $fillable = [
+        'footer',
         'company_id', 'employee_id', 'hr_document_id', 'title', 'version', 'status', 'source', 'content', 'is_html',
         'values', 'requires_signature', 'file_path', 'file_name', 'assigned_at', 'due_at', 'remind_before_due',
         'reminded_at', 'assigned_by', 'accepted_at', 'signature_name', 'viewed_at', 'signature_method',
@@ -24,7 +25,7 @@ class EmployeeDocument extends Model
         return [
             'assigned_at' => 'datetime', 'accepted_at' => 'datetime', 'due_at' => 'date', 'reminded_at' => 'datetime',
             'viewed_at' => 'datetime', 'declined_at' => 'datetime',
-            'is_html' => 'boolean', 'values' => 'array', 'requires_signature' => 'boolean', 'remind_before_due' => 'boolean',
+            'is_html' => 'boolean', 'values' => 'array', 'footer' => 'array', 'requires_signature' => 'boolean', 'remind_before_due' => 'boolean',
         ];
     }
 
@@ -96,7 +97,7 @@ class EmployeeDocument extends Model
         };
     }
 
-    /** completed | overdue | pending | declined | draft | revoked */
+    /** completed | overdue | pending | declined | draft | scheduled (waiting for the profile) | revoked */
     public function state(): string
     {
         if ($this->status !== 'sent') {
@@ -112,12 +113,19 @@ class EmployeeDocument extends Model
         return $this->due_at && $this->due_at->endOfDay()->isPast() ? 'overdue' : 'pending';
     }
 
+    /** What a held ('scheduled') document waits for: the employee's portal login, or their submitted profile. */
+    public function waitingFor(): string
+    {
+        return $this->employee?->user_id ? 'profile' : 'login';
+    }
+
     public function stateLabel(): string
     {
         return match ($this->state()) {
             'completed' => 'Completed',
             'overdue' => 'Overdue',
             'draft' => 'Draft',
+            'scheduled' => 'Waiting for '.$this->waitingFor(),
             'revoked' => 'Revoked',
             'declined' => $this->responseLabel(),
             default => $this->requires_signature ? 'Pending Signature' : 'Pending Review',
@@ -130,6 +138,7 @@ class EmployeeDocument extends Model
             'completed' => 'bg-green-50 text-green-700 ring-green-200',
             'overdue' => 'bg-red-50 text-red-700 ring-red-200',
             'draft', 'revoked' => 'bg-slate-100 text-slate-600 ring-slate-200',
+            'scheduled' => 'bg-sky-50 text-sky-700 ring-sky-200',
             'declined' => 'bg-purple-50 text-purple-700 ring-purple-200',
             default => 'bg-amber-50 text-amber-700 ring-amber-200',
         };

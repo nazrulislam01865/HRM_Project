@@ -206,7 +206,7 @@
         <x-modal :title="$editingPositionId ? 'Edit Position' : 'Add New Position'" close="closePosition" wire:key="position-modal">
             <form wire:submit="addPosition" class="space-y-5 px-6 py-5">
                 <div>
-                    <label class="label" for="pos-department">Department</label>
+                    <label class="label" for="pos-department">Department <span class="text-red-600" aria-hidden="true">*</span></label>
                     <select id="pos-department" wire:model="selectedDepartmentId" class="input">
                         <option value="">Select a department</option>
                         @foreach ($activeDepartments as $department)
@@ -216,7 +216,7 @@
                     @error('selectedDepartmentId') <p class="error">{{ $message }}</p> @enderror
                 </div>
                 <div>
-                    <label class="label" for="pos-title">Position Title</label>
+                    <label class="label" for="pos-title">Position Title <span class="text-red-600" aria-hidden="true">*</span></label>
                     <input id="pos-title" wire:model="positionName" placeholder="e.g. Senior Software Engineer" class="input">
                     @error('positionName') <p class="error">{{ $message }}</p> @enderror
                 </div>

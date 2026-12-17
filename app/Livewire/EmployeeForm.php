@@ -12,6 +12,8 @@ use App\Models\Employee;
 use App\Models\HrDocument;
 use App\Models\Position;
 use App\Rules\PersonName;
+use App\Services\DocumentService;
+use App\Support\SafeHtml;
 use Illuminate\Validation\Rule;
 use Livewire\Component;
 
@@ -52,6 +54,26 @@ class EmployeeForm extends Component
 
     public bool $createLogin = true;
 
+    /**
+     * What HR checked for each ticked document before the employee is added, by template id:
+     * typed (values HR entered or changed), due, signature, wording (null = template text), reviewed.
+     */
+    public array $docReview = [];
+
+    /** The document open in the review window. */
+    public ?int $reviewingId = null;
+
+    public array $reviewValues = [];
+
+    public string $reviewDue = '';
+
+    public bool $reviewSignature = true;
+
+    public ?string $reviewWording = null;
+
+    /** Editing an existing employee's work details (HR); null when adding a new one. */
+    public ?int $editingId = null;
+
     /** The saved draft this form was opened from, if any. */
     public ?int $draftId = null;
 
@@ -59,11 +81,31 @@ class EmployeeForm extends Component
     private const DRAFT_FIELDS = [
         'firstName', 'lastName', 'workEmail', 'departmentId', 'positionId', 'joinDate', 'workCountry', 'officeCity',
         'employmentType', 'reportingManagerId', 'officeSite', 'workArrangement', 'workPhone', 'deadlineChoice',
-        'customDays', 'documentIds', 'createLogin',
+        'customDays', 'documentIds', 'createLogin', 'docReview',
     ];
 
-    public function mount(): void
+    public function mount(?Employee $employee = null): void
     {
+        if ($employee?->exists) {
+            // HR corrects work details after the employee was added (name, email, job, location...).
+            $this->editingId = $employee->id;
+            $this->fill([
+                'firstName' => (string) $employee->first_name, 'lastName' => (string) $employee->last_name, 'workEmail' => (string) $employee->work_email,
+                'departmentId' => $employee->department_id, 'positionId' => $employee->position_id, 'joinDate' => $employee->join_date?->format('Y-m-d') ?? '',
+                'workCountry' => (string) $employee->work_country, 'officeCity' => (string) $employee->office_city, 'employmentType' => (string) $employee->employment_type,
+                'reportingManagerId' => $employee->reporting_manager_id, 'officeSite' => (string) $employee->office_site,
+                'workArrangement' => (string) $employee->work_arrangement, 'workPhone' => (string) $employee->work_phone,
+            ]);
+            $days = (int) $employee->profile_deadline_days;
+            [$this->deadlineChoice, $this->customDays] = match (true) {
+                $days === 5 => ['policy', null],
+                in_array($days, [3, 7, 10, 14], true) => [(string) $days, null],
+                default => ['custom', $days ?: null],
+            };
+            $this->createLogin = false;
+
+            return;
+        }
         // Continue a saved draft: /employees/create?draft=3
         $id = (int) request()->query('draft');
         if ($id && auth()->user()->can('employees.manage')) {
@@ -116,6 +158,52 @@ class EmployeeForm extends Component
     }
 
     /** Work email must be unique: no two employees (or logins) may share one. */
+    /** Rules for the work details (adding and editing an employee). */
+    private function workRules(): array
+    {
+        $companyId = auth()->user()->company_id;
+
+        return [
+            'firstName' => ['required', 'string', 'max:100', new PersonName],
+            'lastName' => ['required', 'string', 'max:100', new PersonName],
+            'workEmail' => $this->emailRules(),
+            'departmentId' => [
+                'required',
+                Rule::exists('departments', 'id')->where('company_id', $companyId)->where('is_active', true),
+            ],
+            'positionId' => [
+                'required',
+                Rule::exists('positions', 'id')
+                    ->where('company_id', $companyId)
+                    ->where('department_id', $this->departmentId)
+                    ->where('is_active', true),
+            ],
+            'joinDate' => 'required|date',
+            'workCountry' => ['required', Rule::in(Employee::COUNTRIES)],
+            'officeCity' => ['required', 'string', 'max:100', ...(Employee::citiesFor($this->workCountry) ? [Rule::in(Employee::citiesFor($this->workCountry))] : [])],
+            'employmentType' => ['required', Rule::in(Employee::EMPLOYMENT_TYPES)],
+            'reportingManagerId' => [
+                'nullable',
+                Rule::exists('employees', 'id')->where('company_id', $companyId),
+            ],
+            'officeSite' => 'nullable|string|max:150',
+            'workArrangement' => ['required', Rule::in(Employee::ARRANGEMENTS)],
+            'workPhone' => ['required', 'string', new \App\Rules\PhoneNumber],
+            'deadlineChoice' => ['required', Rule::in(['policy', '3', '5', '7', '10', '14', 'custom'])],
+            'customDays' => ['exclude_unless:deadlineChoice,custom', 'required', 'integer', 'between:1,60'],
+        ];
+    }
+
+    private function workAttributes(): array
+    {
+        return [
+            'firstName' => 'first name', 'lastName' => 'last name', 'workPhone' => 'work phone', 'workEmail' => 'work email', 'departmentId' => 'department',
+            'positionId' => 'position', 'joinDate' => 'join date', 'workCountry' => 'work country',
+            'officeCity' => 'office city', 'employmentType' => 'employment type',
+            'workArrangement' => 'work arrangement', 'customDays' => 'custom days',
+        ];
+    }
+
     private function emailRules(): array
     {
         $companyId = auth()->user()->company_id;
@@ -124,9 +212,15 @@ class EmployeeForm extends Component
             'required', 'email', 'max:190',
             function ($attribute, $value, $fail) use ($companyId) {
                 $email = strtolower(trim((string) $value));
-                $existing = Employee::where('company_id', $companyId)->whereRaw('lower(work_email) = ?', [$email])->first();
+                $existing = Employee::where('company_id', $companyId)->whereRaw('lower(work_email) = ?', [$email])->when($this->editingId, fn ($q) => $q->whereKeyNot($this->editingId))->first();
                 if ($existing) {
                     $fail("This work email already belongs to {$existing->display_name} ({$existing->employee_code}). Each employee needs their own work email.");
+
+                    return;
+                }
+                $ownLogin = $this->editingId ? Employee::find($this->editingId)?->user_id : null;
+                if ($ownLogin && User::withoutGlobalScopes()->whereRaw('lower(email) = ?', [$email])->whereKeyNot($ownLogin)->exists()) {
+                    $fail('Another login already uses this email.');
 
                     return;
                 }
@@ -160,50 +254,185 @@ class EmployeeForm extends Component
         $this->positionId = null;
     }
 
+    /** The employee as typed so far (not saved), so documents can be previewed with their details. */
+    private function draftEmployee(): Employee
+    {
+        $companyId = auth()->user()->company_id;
+        $name = trim(trim($this->firstName).' '.trim($this->lastName));
+
+        return (new Employee)->forceFill([
+            'company_id' => $companyId, 'employee_code' => Employee::nextCode($companyId),
+            'first_name' => trim($this->firstName), 'last_name' => trim($this->lastName), 'display_name' => $name,
+            'work_email' => strtolower(trim($this->workEmail)), 'department_id' => $this->departmentId, 'position_id' => $this->positionId,
+            'join_date' => $this->joinDate ?: null, 'work_country' => $this->workCountry, 'office_city' => trim($this->officeCity),
+            'employment_type' => $this->employmentType, 'reporting_manager_id' => $this->reportingManagerId,
+            'office_site' => $this->officeSite ?: null, 'work_arrangement' => $this->workArrangement, 'work_phone' => trim($this->workPhone),
+        ]);
+    }
+
+    private function reviewTemplate(): HrDocument
+    {
+        return HrDocument::assignable()->findOrFail($this->reviewingId);
+    }
+
+    /** Variables of the document under review (its wording and its footer). */
+    private function reviewKeys(HrDocument $template): array
+    {
+        $service = app(DocumentService::class);
+        if ($template->source !== 'text') {
+            return [];
+        }
+
+        return array_values(array_unique([...$service->keys($this->reviewWording ?? (string) $template->content), ...$service->footerKeys($template->footer)]));
+    }
+
+    /** Fill every variable from the employee being added; what HR typed stays. */
+    private function fillReviewValues(HrDocument $template, array $typed): void
+    {
+        $keys = $this->reviewKeys($template);
+        $defaults = app(DocumentService::class)->defaults($this->draftEmployee(), $keys);
+        $this->reviewValues = array_merge($defaults, array_intersect_key($typed, $defaults));
+    }
+
+    /** Open a ticked document to check its details, wording, due date and signing before the employee is added. */
+    public function reviewDocument(int $id): void
+    {
+        $template = HrDocument::assignable()->findOrFail($id);
+        if (! in_array((string) $id, array_map('strval', $this->documentIds), true)) {
+            $this->documentIds[] = (string) $id;
+        }
+        $saved = $this->docReview[$id] ?? [];
+        $this->resetErrorBag();
+        $this->reviewingId = $id;
+        $this->reviewWording = $saved['wording'] ?? null;
+        $this->reviewDue = $saved['due'] ?? now()->addDays(7)->toDateString();
+        $this->reviewSignature = $saved['signature'] ?? true;
+        $this->fillReviewValues($template, (array) ($saved['typed'] ?? []));
+    }
+
+    public function customizeReviewWording(): void
+    {
+        $template = $this->reviewTemplate();
+        $this->reviewWording = $template->is_html ? SafeHtml::clean($template->content) : SafeHtml::fromText($template->content);
+    }
+
+    public function resetReviewWording(): void
+    {
+        $this->reviewWording = null;
+        $this->fillReviewValues($this->reviewTemplate(), $this->reviewValues);
+    }
+
+    /** New {{tags}} typed into the wording get fields; removed ones go. */
+    public function updatedReviewWording(): void
+    {
+        $this->fillReviewValues($this->reviewTemplate(), $this->reviewValues);
+    }
+
+    public function closeReview(): void
+    {
+        $this->reset('reviewingId', 'reviewValues', 'reviewDue', 'reviewWording');
+        $this->reviewSignature = true;
+    }
+
+    /** Keep what HR checked; the document is sent with these details when the employee is added. */
+    public function confirmReview(): void
+    {
+        $this->resetErrorBag();
+        $template = $this->reviewTemplate();
+        $service = app(DocumentService::class);
+        $errors = [];
+        $waiting = $service->waitingKeys(null, $this->reviewValues);
+        foreach ($this->reviewValues as $key => $value) {
+            if (trim((string) $value) === '' && ! in_array($key, $waiting, true)) {
+                $errors['reviewValues.'.$key] = 'Enter the '.strtolower($service->label($key)).'.';
+            }
+        }
+        if ($this->reviewWording !== null && trim(strip_tags(str_replace('&nbsp;', ' ', $this->reviewWording))) === '') {
+            $errors['reviewWording'] = 'The document text cannot be empty.';
+        }
+        if (! $this->reviewDue || $this->reviewDue < now()->toDateString()) {
+            $errors['reviewDue'] = 'Choose a due date from today onwards.';
+        }
+        if ($errors) {
+            throw \Illuminate\Validation\ValidationException::withMessages($errors);
+        }
+
+        $defaults = $service->defaults($this->draftEmployee(), array_keys($this->reviewValues));
+        $this->docReview[$template->id] = [
+            // Only what HR typed or changed is kept; details from the employee record are filled in again on sending.
+            'typed' => array_filter($this->reviewValues, fn ($v, $k) => trim((string) $v) !== trim((string) ($defaults[$k] ?? '')), ARRAY_FILTER_USE_BOTH),
+            'due' => $this->reviewDue, 'signature' => $this->reviewSignature,
+            'wording' => $this->reviewWording !== null ? SafeHtml::clean($this->reviewWording) : null,
+            'reviewed' => true,
+            'waits' => $waiting !== [],
+        ];
+        $this->closeReview();
+        $this->dispatch('toast', title: 'Document reviewed', message: ! $this->createLogin
+            ? "“{$template->title}” is kept on hold until you invite the employee to the portal."
+            : ($waiting
+            ? "“{$template->title}” will be sent once the employee submits their profile."
+            : "“{$template->title}” will be sent when you add the employee."), type: 'success');
+    }
+
+    /** Save corrected work details of an existing employee. */
+    public function update()
+    {
+        abort_unless($this->editingId && auth()->user()->can('employees.manage'), 403);
+        $employee = Employee::findOrFail($this->editingId);
+        $this->workEmail = strtolower(trim($this->workEmail));
+        $this->validate($this->workRules(), [], $this->workAttributes());
+
+        $employee->fill([
+            'first_name' => trim($this->firstName), 'last_name' => trim($this->lastName),
+            'display_name' => trim($this->firstName).' '.trim($this->lastName),
+            'work_email' => $this->workEmail, 'department_id' => $this->departmentId, 'position_id' => $this->positionId,
+            'join_date' => $this->joinDate, 'work_country' => $this->workCountry, 'office_city' => trim($this->officeCity),
+            'employment_type' => $this->employmentType, 'reporting_manager_id' => $this->reportingManagerId,
+            'office_site' => $this->officeSite ?: null, 'work_arrangement' => $this->workArrangement, 'work_phone' => trim($this->workPhone),
+            'profile_deadline_days' => match ($this->deadlineChoice) {
+                'policy', '5' => 5,
+                '3', '7', '10', '14' => (int) $this->deadlineChoice,
+                default => (int) $this->customDays,
+            },
+        ]);
+        if (in_array($employee->status, ['pre_join', 'active'], true)) {
+            $employee->status = $this->joinDate > now()->toDateString() ? 'pre_join' : 'active';
+        }
+        $changed = array_keys($employee->getDirty());
+        $employee->save();
+        // The login follows the work email and name.
+        $employee->user?->update(['email' => $employee->work_email, 'name' => $employee->display_name]);
+        if ($changed) {
+            \App\Models\AuditLog::record('Employee work details updated', 'Employee', $employee->employee_code.' '.$employee->display_name, ['fields' => $changed]);
+        }
+        session()->flash('status', $changed ? 'Work details updated.' : 'Nothing changed.');
+
+        return $this->redirectRoute('employees.show', $employee, navigate: true);
+    }
+
     public function save()
     {
+        abort_if($this->editingId, 403);
         $companyId = auth()->user()->company_id;
 
         $this->workEmail = strtolower(trim($this->workEmail));
 
-        $this->validate([
-            'firstName' => ['required', 'string', 'max:100', new PersonName],
-            'lastName' => ['required', 'string', 'max:100', new PersonName],
-            'workEmail' => $this->emailRules(),
-            'departmentId' => [
-                'required',
-                Rule::exists('departments', 'id')->where('company_id', $companyId)->where('is_active', true),
-            ],
-            'positionId' => [
-                'required',
-                Rule::exists('positions', 'id')
-                    ->where('company_id', $companyId)
-                    ->where('department_id', $this->departmentId)
-                    ->where('is_active', true),
-            ],
-            'joinDate' => 'required|date',
-            'workCountry' => ['required', Rule::in(Employee::COUNTRIES)],
-            'officeCity' => ['required', 'string', 'max:100', ...(Employee::citiesFor($this->workCountry) ? [Rule::in(Employee::citiesFor($this->workCountry))] : [])],
-            'employmentType' => ['required', Rule::in(Employee::EMPLOYMENT_TYPES)],
-            'reportingManagerId' => [
-                'nullable',
-                Rule::exists('employees', 'id')->where('company_id', $companyId),
-            ],
-            'officeSite' => 'nullable|string|max:150',
-            'workArrangement' => ['required', Rule::in(Employee::ARRANGEMENTS)],
-            'workPhone' => 'required|string|max:30',
-            'deadlineChoice' => ['required', Rule::in(['policy', '3', '5', '7', '10', '14', 'custom'])],
-            'customDays' => ['exclude_unless:deadlineChoice,custom', 'required', 'integer', 'between:1,60'],
+        $this->validate($this->workRules() + [
             'documentIds' => ['array'],
             'documentIds.*' => [Rule::exists('hr_documents', 'id')->where('company_id', $companyId)->whereNull('archived_at')->where('status', 'active')],
         ], [
             'documentIds.*.exists' => 'One of the ticked documents is no longer available (archived or back in draft). Untick it and try again.',
-        ], [
-            'firstName' => 'first name', 'lastName' => 'last name', 'workPhone' => 'work phone', 'workEmail' => 'work email', 'departmentId' => 'department',
-            'positionId' => 'position', 'joinDate' => 'join date', 'workCountry' => 'work country',
-            'officeCity' => 'office city', 'employmentType' => 'employment type',
-            'workArrangement' => 'work arrangement', 'customDays' => 'custom days',
-        ]);
+        ], $this->workAttributes());
+
+        $unreviewed = collect($this->documentIds)->map(fn ($id) => (int) $id)->reject(fn ($id) => $this->docReview[$id]['reviewed'] ?? false)->values();
+        if ($unreviewed->isNotEmpty()) {
+            $this->reviewDocument($unreviewed->first());
+            $this->addError('documentIds', $unreviewed->count() === 1
+                ? 'Review the ticked document before adding the employee.'
+                : 'Review each of the '.$unreviewed->count().' ticked documents before adding the employee.');
+
+            return null;
+        }
 
         $days = match ($this->deadlineChoice) {
             'policy', '5' => 5,
@@ -234,48 +463,62 @@ class EmployeeForm extends Component
         \App\Models\AuditLog::record('Employee added', 'Employee', $employee->employee_code.' '.$employee->display_name);
         $message = 'Employee added.';
         if ($this->createLogin) {
-            $password = Str::password(12, symbols: false);
-            $user = User::create([
-                'name' => $employee->display_name, 'email' => $employee->work_email,
-                'password' => $password, 'company_id' => $companyId,
-                'role_id' => Role::where('company_id', $companyId)->where('name', 'Employee')->value('id'),
-            ]);
-            $employee->update(['user_id' => $user->id]);
-            if (app()->isLocal()) {
-                // Local development has no real mail, so show the login once on screen.
-                session()->flash('credentials', ['email' => $employee->work_email, 'password' => $password]);
-            }
-            try {
-                Mail::to($employee->work_email)->send(new EmployeeInvited($employee->fresh('company'), $password));
-                $message .= ' Login details were emailed to '.$employee->work_email.'.';
-            } catch (\Throwable $e) {
-                $message .= ' The login was created but the email could not be sent.';
-            }
+            $message .= ' '.app(\App\Services\EmployeeInvitation::class)->invite($employee);
         }
 
-        // Send every ticked document and say which ones went, so HR can see it worked.
+        // Ticked documents were reviewed in this form (details, wording, due date, signing); they go out now.
         $sent = [];
+        $waiting = [];
+        $drafted = [];
         $failed = [];
+        $service = app(DocumentService::class);
         foreach (HrDocument::assignable()->whereIn('id', array_map('intval', $this->documentIds))->orderBy('title')->get() as $document) {
+            $review = $this->docReview[$document->id];
             try {
-                $document->assignTo($employee->fresh());
-                $sent[] = $document->title;
+                $options = ['due_at' => $review['due'], 'requires_signature' => (bool) $review['signature'], 'remind_before_due' => true]
+                    + ($review['wording'] !== null ? ['is_html' => true] : []);
+                $keys = array_values(array_unique([...$service->keys($review['wording'] ?? (string) $document->content), ...$service->footerKeys($document->footer)]));
+                $fresh = $employee->fresh();
+                if (! $fresh->user_id) {
+                    // No login yet, so they could not open it: held until HR invites them to the portal.
+                    $service->hold($document, $fresh, (array) $review['typed'], $review['wording'], $options);
+                    $drafted[] = $document->title;
+
+                    continue;
+                }
+                if ($document->source === 'text' && $service->waitingKeys($fresh, (array) $review['typed'] + $service->defaults($fresh, $keys))) {
+                    // Needs details only the employee can give: sent once they submit their profile.
+                    $service->hold($document, $fresh, (array) $review['typed'], $review['wording'], $options);
+                    $waiting[] = $document->title;
+
+                    continue;
+                }
+                [$assignment] = $service->assign($document, $fresh, (array) $review['typed'], $review['wording'], $options);
+                if ($assignment) {
+                    $sent[] = $document->title;
+                }
             } catch (\Throwable $e) {
                 report($e);
                 $failed[] = $document->title;
             }
         }
         if ($sent) {
-            $message .= ' '.count($sent).' '.(count($sent) === 1 ? 'document' : 'documents').' sent for acknowledgment: '.implode(', ', $sent).'.';
+            $message .= ' '.count($sent).' '.Str::plural('document', count($sent)).' sent for acknowledgment: '.implode(', ', $sent).'.';
+        }
+        if ($waiting) {
+            $message .= ' '.implode(', ', $waiting).' will be sent automatically once '.$employee->first_name.' submits their profile, because '.(count($waiting) === 1 ? 'it needs' : 'they need').' details only they can give.';
+        }
+        if ($drafted) {
+            $message .= ' '.implode(', ', $drafted).' '.(count($drafted) === 1 ? 'is' : 'are').' on hold because '.$employee->first_name.' has no login yet. '.(count($drafted) === 1 ? 'It goes' : 'They go').' out when you use “Invite to portal” on their profile.';
         }
         if ($failed) {
             $message .= ' Could not send: '.implode(', ', $failed).'. Assign '.(count($failed) === 1 ? 'it' : 'them').' from HR Document Library > Assign Document.';
         }
-
         // The employee now exists, so the draft it came from is no longer needed.
         if ($this->draftId) {
             \App\Models\EmployeeDraft::whereKey($this->draftId)->delete();
         }
+
 
         session()->flash('status', $message);
 
@@ -294,7 +537,32 @@ class EmployeeForm extends Component
             'countries' => Employee::COUNTRIES,
             'types' => Employee::EMPLOYMENT_TYPES,
             'arrangements' => Employee::ARRANGEMENTS,
-            'drafts' => \App\Models\EmployeeDraft::with('author')->latest('updated_at')->get(),
-        ]);
+            'drafts' => $this->editingId ? collect() : \App\Models\EmployeeDraft::with('author')->latest('updated_at')->get(),
+            'editing' => $this->editingId ? Employee::find($this->editingId) : null,
+        ] + $this->reviewData());
+    }
+
+    /** What the review window shows: the document filled for this employee, field labels and which came from the record. */
+    private function reviewData(): array
+    {
+        if (! $this->reviewingId || ! ($template = HrDocument::assignable()->find($this->reviewingId))) {
+            return ['reviewing' => null];
+        }
+        $service = app(DocumentService::class);
+        $keys = array_keys($this->reviewValues);
+        $auto = array_filter($service->defaults($this->draftEmployee(), $keys), fn ($v) => trim((string) $v) !== '');
+        $isHtml = $this->reviewWording !== null || $template->is_html;
+
+        return [
+            'reviewing' => $template,
+            'reviewName' => trim(trim($this->firstName).' '.trim($this->lastName)) ?: 'the new employee',
+            'reviewLabels' => collect($keys)->mapWithKeys(fn ($k) => [$k => $service->label($k)])->all(),
+            'reviewAuto' => array_keys($auto),
+            // Filled from the employee record (this form), as opposed to a custom variable's default value.
+            'reviewRecord' => array_keys(DocumentService::employeeFields() + DocumentService::ALIASES),
+            'reviewWaiting' => $service->waitingKeys(null, $this->reviewValues),
+            'reviewPreview' => $template->source === 'text' ? $service->previewHtml($this->reviewWording ?? (string) $template->content, $this->reviewValues, $isHtml) : null,
+            'reviewFooter' => $service->fillFooter($template->footer, $this->reviewValues, $template->title, $template->version, true),
+        ];
     }
 }

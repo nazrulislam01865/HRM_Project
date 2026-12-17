@@ -114,13 +114,22 @@
             </div>
         </div>
 
-        <div class="mt-4 flex flex-wrap gap-2" role="group" aria-label="Quick filters">
-            @foreach ($chips as $key => $label)
-                <button type="button" wire:click="setChip('{{ $key }}')" aria-pressed="{{ $chip === $key ? 'true' : 'false' }}"
-                        @class(['rounded-full border px-3 py-1 text-sm', 'border-[var(--brand)] bg-blue-50 font-medium text-[var(--brand)]' => $chip === $key, 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50' => $chip !== $key])>
-                    {{ $label }} ({{ $chipCounts[$key] }})
-                </button>
-            @endforeach
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap gap-2" role="group" aria-label="Quick filters">
+                @foreach ($chips as $key => $label)
+                    <button type="button" wire:click="setChip('{{ $key }}')" aria-pressed="{{ $chip === $key ? 'true' : 'false' }}"
+                            @class(['rounded-full border px-3 py-1 text-sm', 'border-[var(--brand)] bg-blue-50 font-medium text-[var(--brand)]' => $chip === $key, 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50' => $chip !== $key])>
+                        {{ $label }} ({{ $chipCounts[$key] }})
+                    </button>
+                @endforeach
+            </div>
+            <label class="flex items-center gap-2 text-sm text-slate-600">
+                <svg class="h-4 w-4 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16m0 0l-3-3m3 3l3-3M17 20V4m0 0l-3 3m3-3l3 3"/></svg>
+                <span class="whitespace-nowrap">Sort by</span>
+                <select id="dir-sort" wire:model.live="sort" class="input h-9 w-auto py-1 text-sm">
+                    @foreach (\App\Livewire\EmployeeDirectory::SORTS as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach
+                </select>
+            </label>
         </div>
     </div>
 
@@ -133,7 +142,7 @@
                         <x-avatar :employee="$employee" size="h-10 w-10" />
                         <div class="min-w-0">
                             @can('view', $employee)
-                                <a href="{{ route('employees.show', $employee) }}" wire:navigate class="block truncate font-semibold text-[var(--brand)] hover:underline">{{ $employee->display_name }}</a>
+                                @can('view', $employee)<a href="{{ route('employees.show', $employee) }}" wire:navigate class="block truncate font-semibold text-[var(--brand)] hover:underline">{{ $employee->display_name }}</a>@else<span class="block truncate font-semibold text-slate-900">{{ $employee->display_name }}</span>@endcan
                             @else
                                 <p class="truncate font-semibold">{{ $employee->display_name }}</p>
                             @endcan
@@ -146,7 +155,7 @@
                     <p class="truncate text-sm text-slate-600">{{ $employee->work_email }}</p>
                     <div><span class="badge ring-1 {{ $statusTone($employee->status) }}">{{ \App\Livewire\EmployeeDirectory::statusLabel($employee->status) }}</span></div>
                     @can('view', $employee)
-                        <div class="mt-auto pt-2"><a href="{{ route('employees.show', $employee) }}" wire:navigate class="btn">View Profile</a></div>
+                        @can('view', $employee)<div class="mt-auto pt-2"><a href="{{ route('employees.show', $employee) }}" wire:navigate class="btn">View Profile</a></div>@endcan
                     @endcan
                 </div>
             @empty
@@ -172,10 +181,11 @@
                                         <x-avatar :employee="$employee" />
                                         <div class="min-w-0">
                                             @can('view', $employee)
-                                                <a href="{{ route('employees.show', $employee) }}" wire:navigate class="font-semibold text-slate-900 hover:text-[var(--brand)] hover:underline">{{ $employee->display_name }}</a>
+                                                @can('view', $employee)<a href="{{ route('employees.show', $employee) }}" wire:navigate class="font-semibold text-slate-900 hover:text-[var(--brand)] hover:underline">{{ $employee->display_name }}</a>@else<span class="font-semibold text-slate-900">{{ $employee->display_name }}</span>@endcan
                                             @else
                                                 <span class="font-semibold">{{ $employee->display_name }}</span>
                                             @endcan
+                                            @if ($employee->created_at?->gt(now()->subDays(3)))<span class="ml-1 rounded-full bg-emerald-50 px-1.5 py-px text-[10px] font-semibold uppercase text-emerald-700 ring-1 ring-emerald-200" title="Added {{ $employee->created_at->diffForHumans() }}">New</span>@endif
                                             <p class="text-xs text-slate-500">Joined {{ $employee->join_date?->format('M Y') }}</p>
                                         </div>
                                     </div>
@@ -197,7 +207,7 @@
                                 <td class="td">
                                     <div class="flex items-center justify-end gap-1">
                                         @can('view', $employee)
-                                            <a href="{{ route('employees.show', $employee) }}" wire:navigate class="btn whitespace-nowrap px-2.5 py-1 text-xs">View Profile</a>
+                                            @can('view', $employee)<a href="{{ route('employees.show', $employee) }}" wire:navigate class="btn whitespace-nowrap px-2.5 py-1 text-xs">View Profile</a>@endcan
                                         @endcan
                                         <div class="relative" x-data="{ open: false }"
                                              x-on:click.outside="open = false"
@@ -216,6 +226,7 @@
                                                     <a href="{{ route('employees.edit', $employee) }}" wire:navigate tabindex="-1" class="block px-3 py-2 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" role="menuitem">Edit employee</a>
                                                 @endcan
                                                 @can('employees.manage')
+                                                    <a href="{{ route('employees.work', $employee) }}" wire:navigate tabindex="-1" class="block px-3 py-2 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" role="menuitem">Edit work details</a>
                                                     <a href="{{ route('role-assignments', ['employee' => $employee->id]) }}" wire:navigate tabindex="-1" class="block px-3 py-2 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" role="menuitem">Role &amp; reporting</a>
                                                     <a href="{{ route('onboarding') }}" wire:navigate tabindex="-1" class="block px-3 py-2 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" role="menuitem">Open onboarding</a>
                                                 @endcan

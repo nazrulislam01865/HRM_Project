@@ -28,8 +28,9 @@ class EmployeeInvitation
             'role_id' => Role::where('company_id', $employee->company_id)->where('name', 'Employee')->value('id'),
         ]);
         $employee->update(['user_id' => $user->id]);
-        if (app()->isLocal()) {
-            // Local development has no real mail, so show the login once on screen.
+        if (app()->isLocal() || in_array(config('mail.default'), ['log', 'array'], true)) {
+            // No real mail is configured (local development, or a server still on the log mailer), so HR
+            // sees the login once on screen. This stops by itself once a real mailer is set in .env.
             session()->flash('credentials', ['email' => $employee->work_email, 'password' => $password]);
         }
         try {

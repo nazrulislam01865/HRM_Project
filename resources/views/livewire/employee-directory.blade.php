@@ -33,7 +33,7 @@
 
     @if (session('credentials'))
         <div class="mb-4 rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
-            <p class="font-semibold">Login for the new employee (shown once, local development only)</p>
+            <p class="font-semibold">Login for the new employee (shown once: email delivery is not set up yet, so pass these on yourself)</p>
             <p>Email: <code>{{ session('credentials')['email'] }}</code> · Temporary password: <code>{{ session('credentials')['password'] }}</code></p>
             <p class="mt-1 text-xs">Sign out, then sign in with these to see the employee's side.</p>
         </div>

@@ -9,7 +9,7 @@
 @endphp
 @if (session('credentials') && ! $isOwner)
     <div class="mb-3 rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
-        <p class="font-semibold">Login for {{ $employee->display_name }} (shown once, local development only)</p>
+        <p class="font-semibold">Login for {{ $employee->display_name }} (shown once: email delivery is not set up yet, so pass these on yourself)</p>
         <p class="break-all">Email: <code>{{ session('credentials')['email'] }}</code> · Temporary password: <code>{{ session('credentials')['password'] }}</code></p>
         <p class="mt-1 text-xs">Open a private window, sign in with these, and you will see the employee's side.</p>
     </div>

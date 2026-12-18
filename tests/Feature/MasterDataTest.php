@@ -1,9 +1,19 @@
 <?php
 
+use App\Livewire\DocumentLibrary;
+use App\Livewire\DocumentTypes;
+use App\Livewire\Grades;
 use App\Livewire\MasterData;
+use App\Livewire\RoleAssignment;
 use App\Livewire\RoleManager;
+use App\Models\AuditLog;
 use App\Models\Company;
 use App\Models\Department;
+use App\Models\DocumentCategory;
+use App\Models\Employee;
+use App\Models\EmployeeAssignment;
+use App\Models\Grade;
+use App\Models\HrDocument;
 use App\Models\Position;
 use App\Models\Role;
 use App\Models\User;
@@ -72,23 +82,26 @@ test('master data is isolated per company', function () {
 
 test('custom roles can be created but system roles and used roles cannot be deleted', function () {
     $company = Company::create(['name' => 'A', 'code' => 'A']);
-    $user = makeUser($company, ['roles.manage', 'employees.view']);
+    $super = Role::ensureDefaults($company->id);
+    $user = User::factory()->create(['company_id' => $company->id, 'role_id' => $super->id]);
     $this->actingAs($user);
 
-    Livewire::test(RoleManager::class)->call('startCreate')
-        ->set('name', 'Recruiter')->set('permissions', ['directory.view'])
-        ->call('save')->assertHasNoErrors();
-
+    Livewire::test(RoleManager::class)->call('openCreate')->set('name', 'Recruiter')->call('create')
+        ->assertHasNoErrors()->assertRedirect();
     $custom = Role::where('name', 'Recruiter')->first();
-    expect($custom->permissions)->toBe(['directory.view'])->and($custom->rank)->toBe(20); // always below its creator
+    expect($custom->code)->toBe('RECRUITER')->and($custom->permissions)->toBe([]);
 
-    // Unknown keys never reach the role.
-    Livewire::test(RoleManager::class)->call('startCreate')->set('name', 'X')->set('permissions', ['bogus'])->call('save')->assertHasNoErrors();
-    expect(Role::where('name', 'X')->first()->permissions)->toBe([]);
-
+    // A role nobody uses (and without "prevent deletion") can be deleted; used or system roles cannot.
     User::factory()->create(['company_id' => $company->id, 'role_id' => $custom->id]);
     Livewire::test(RoleManager::class)->call('delete', $custom->id);
     expect(Role::where('name', 'Recruiter')->exists())->toBeTrue();
+    $spare = Role::create(['company_id' => $company->id, 'name' => 'Spare', 'permissions' => []]);
+    Livewire::test(RoleManager::class)->call('delete', $spare->id);
+    expect(Role::where('name', 'Spare')->exists())->toBeFalse();
+
+    // Someone who is not a Super Admin cannot create roles.
+    $this->actingAs(makeUser($company, ['roles.view']));
+    Livewire::test(RoleManager::class)->call('openCreate')->assertForbidden();
 });
 
 test('departments and grades get automatic codes in sequence per company', function () {
@@ -98,11 +111,11 @@ test('departments and grades get automatic codes in sequence per company', funct
 
     Livewire::test(MasterData::class)->set('departmentName', 'Finance')->call('addDepartment');
     Livewire::test(MasterData::class)->set('departmentName', 'Sales')->call('addDepartment');
-    Livewire::test(\App\Livewire\Grades::class)
+    Livewire::test(Grades::class)
         ->set('gradeName', 'Junior')->set('gradeLevel', 1)->call('addGrade')->assertHasNoErrors();
 
     expect(Department::orderBy('id')->pluck('code')->all())->toBe(['DEP-001', 'DEP-002']);
-    expect(\App\Models\Grade::first()->code)->toBe('GR-001');
+    expect(Grade::first()->code)->toBe('GR-001');
 
     // Company B starts its own sequence.
     Department::withoutGlobalScopes()->create(['company_id' => $b->id, 'name' => 'Other']);
@@ -113,16 +126,16 @@ test('grades need a unique name and level within the company', function () {
     $company = Company::create(['name' => 'A', 'code' => 'A']);
     $this->actingAs(makeUser($company, ['master-data.manage']));
 
-    Livewire::test(\App\Livewire\Grades::class)
+    Livewire::test(Grades::class)
         ->set('gradeName', 'Junior')->set('gradeLevel', 1)->call('addGrade')->assertHasNoErrors();
 
-    Livewire::test(\App\Livewire\Grades::class)
+    Livewire::test(Grades::class)
         ->set('gradeName', 'Junior')->set('gradeLevel', 2)->call('addGrade')->assertHasErrors('gradeName');
 
-    Livewire::test(\App\Livewire\Grades::class)
+    Livewire::test(Grades::class)
         ->set('gradeName', 'Mid')->set('gradeLevel', 1)->call('addGrade')->assertHasErrors('gradeLevel');
 
-    expect(\App\Models\Grade::count())->toBe(1);
+    expect(Grade::count())->toBe(1);
 });
 
 test('a position stores its code, default grade and status, and Save & Add Another keeps the modal open', function () {
@@ -131,9 +144,9 @@ test('a position stores its code, default grade and status, and Save & Add Anoth
 
     Livewire::test(MasterData::class)->set('departmentName', 'Technology')->call('addDepartment');
     $dept = Department::first();
-    Livewire::test(\App\Livewire\Grades::class)
+    Livewire::test(Grades::class)
         ->set('gradeName', 'Senior Specialist')->set('gradeLevel', 4)->call('addGrade');
-    $grade = \App\Models\Grade::first();
+    $grade = Grade::first();
 
     Livewire::test(MasterData::class)
         ->call('openPosition')
@@ -221,8 +234,8 @@ test('the master list filters by grade and department and shows the summary', fu
 
     $tech = Department::create(['name' => 'Technology']);
     $hr = Department::create(['name' => 'People Ops']);
-    $g1 = \App\Models\Grade::create(['name' => 'Executive', 'level' => 1]);
-    $g4 = \App\Models\Grade::create(['name' => 'Senior', 'level' => 4]);
+    $g1 = Grade::create(['name' => 'Executive', 'level' => 1]);
+    $g4 = Grade::create(['name' => 'Senior', 'level' => 4]);
     Position::create(['department_id' => $tech->id, 'name' => 'CTO', 'grade_id' => $g1->id]);
     Position::create(['department_id' => $tech->id, 'name' => 'Senior Engineer', 'grade_id' => $g4->id]);
     Position::create(['department_id' => $hr->id, 'name' => 'HR Partner', 'grade_id' => $g4->id]);
@@ -241,7 +254,7 @@ test('a position in use cannot be deleted, an unused one can', function () {
     $dept = Department::create(['name' => 'Technology']);
     $used = Position::create(['department_id' => $dept->id, 'name' => 'Engineer']);
     $free = Position::create(['department_id' => $dept->id, 'name' => 'Intern']);
-    \App\Models\Employee::create([
+    Employee::create([
         'company_id' => $company->id, 'employee_code' => 'EMP-001', 'display_name' => 'A B', 'work_email' => 'ab@x.test',
         'department_id' => $dept->id, 'position_id' => $used->id, 'join_date' => now(), 'work_country' => 'Bangladesh',
         'office_city' => 'Dhaka', 'employment_type' => 'Permanent', 'work_arrangement' => 'Office', 'work_phone' => '1', 'status' => 'active',
@@ -265,24 +278,24 @@ test('document types can be added, renamed with their templates following, and a
     $user = makeUser($company, ['master-data.manage', 'documents.manage']);
     $this->actingAs($user);
 
-    Livewire::test(\App\Livewire\DocumentTypes::class)
+    Livewire::test(DocumentTypes::class)
         ->call('openModal')->set('name', 'NDA')->call('save')->assertHasNoErrors();
-    Livewire::test(\App\Livewire\DocumentTypes::class)
+    Livewire::test(DocumentTypes::class)
         ->call('openModal')->set('name', 'NDA')->call('save')->assertHasErrors('name');
 
-    \App\Models\HrDocument::create([
+    HrDocument::create([
         'company_id' => $company->id, 'title' => 'Mutual NDA', 'category' => 'NDA', 'version' => '1.0', 'source' => 'text', 'content' => 'x',
     ]);
 
-    $category = \App\Models\DocumentCategory::where('name', 'NDA')->firstOrFail();
-    Livewire::test(\App\Livewire\DocumentTypes::class)->call('delete', $category->id);
-    expect(\App\Models\DocumentCategory::whereKey($category->id)->exists())->toBeTrue(); // still used
+    $category = DocumentCategory::where('name', 'NDA')->firstOrFail();
+    Livewire::test(DocumentTypes::class)->call('delete', $category->id);
+    expect(DocumentCategory::whereKey($category->id)->exists())->toBeTrue(); // still used
 
-    Livewire::test(\App\Livewire\DocumentTypes::class)
+    Livewire::test(DocumentTypes::class)
         ->call('openModal', $category->id)->set('name', 'Confidentiality agreement')->call('save')->assertHasNoErrors();
-    expect(\App\Models\HrDocument::first()->category)->toBe('Confidentiality agreement');
+    expect(HrDocument::first()->category)->toBe('Confidentiality agreement');
 
-    Livewire::test(\App\Livewire\DocumentLibrary::class)->assertSee('Confidentiality agreement');
+    Livewire::test(DocumentLibrary::class)->assertSee('Confidentiality agreement');
 });
 
 test('a role assignment updates the employee, keeps history and prefills the grade from the position', function () {
@@ -291,12 +304,12 @@ test('a role assignment updates the employee, keeps history and prefills the gra
 
     $dept = Department::create(['name' => 'Technology']);
     $other = Department::create(['name' => 'Finance']);
-    $g4 = \App\Models\Grade::create(['name' => 'Senior', 'level' => 4]);
-    $g3 = \App\Models\Grade::create(['name' => 'Lead', 'level' => 3]);
+    $g4 = Grade::create(['name' => 'Senior', 'level' => 4]);
+    $g3 = Grade::create(['name' => 'Lead', 'level' => 3]);
     $pos = Position::create(['department_id' => $dept->id, 'name' => 'Engineer', 'grade_id' => $g4->id]);
     $finPos = Position::create(['department_id' => $other->id, 'name' => 'Accountant']);
 
-    $make = fn ($code, $name) => \App\Models\Employee::create([
+    $make = fn ($code, $name) => Employee::create([
         'company_id' => $company->id, 'employee_code' => $code, 'display_name' => $name, 'work_email' => strtolower($code).'@x.test',
         'department_id' => $other->id, 'position_id' => $finPos->id,
         'join_date' => now(), 'work_country' => 'Bangladesh', 'office_city' => 'Dhaka', 'employment_type' => 'Permanent',
@@ -304,8 +317,9 @@ test('a role assignment updates the employee, keeps history and prefills the gra
     ]);
     $emp = $make('EMP-001', 'Li Wei');
     $boss = $make('EMP-002', 'Boss Person');
+    $boss->update(['department_id' => $dept->id, 'position_id' => $pos->id]); // a line manager comes from the same department
 
-    $c = Livewire::test(\App\Livewire\RoleAssignment::class)
+    $c = Livewire::test(RoleAssignment::class)
         ->set('employeeId', $emp->id)->call('setAction', 'promotion')
         ->set('departmentId', $dept->id)->set('positionId', $pos->id)
         ->assertSet('gradeId', $g4->id)               // auto-filled from the position default
@@ -317,17 +331,17 @@ test('a role assignment updates the employee, keeps history and prefills the gra
     expect($emp->department_id)->toBe($dept->id)->and($emp->position_id)->toBe($pos->id)
         ->and($emp->grade_id)->toBe($g3->id)->and($emp->reporting_manager_id)->toBe($boss->id);
 
-    $row = \App\Models\EmployeeAssignment::firstOrFail();
+    $row = EmployeeAssignment::firstOrFail();
     expect($row->action_type)->toBe('promotion')->and($row->after['grade'])->toBe('Grade 3')
         ->and($row->before['position'])->toBe('Accountant');
-    expect(\App\Models\AuditLog::where('event', 'Promotion assignment saved')->exists())->toBeTrue();
+    expect(AuditLog::where('event', 'Promotion assignment saved')->exists())->toBeTrue();
 
     // A position from another department, or a loop in the reporting line, is rejected.
-    Livewire::test(\App\Livewire\RoleAssignment::class)
+    Livewire::test(RoleAssignment::class)
         ->set('employeeId', $emp->id)->set('departmentId', $dept->id)->set('positionId', $finPos->id)->set('gradeId', $g3->id)
         ->call('save')->assertHasErrors('positionId');
 
-    Livewire::test(\App\Livewire\RoleAssignment::class)
+    Livewire::test(RoleAssignment::class)
         ->set('employeeId', $boss->id)->set('departmentId', $dept->id)->set('positionId', $pos->id)->set('gradeId', $g3->id)
         ->set('managerId', $emp->id)->call('save')->assertHasErrors('managerId');
 });

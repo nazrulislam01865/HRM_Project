@@ -9,6 +9,8 @@
 | - 'protected' actions can only be granted by a Super Admin (deletes, sensitive data,
 |   access control itself). They are drawn red in the matrix.
 | - Any action other than "view" also turns "view" on for that branch.
+| - 'risk' => 'high' and 'sensitive' => true only label a branch in the permission matrix.
+| - A new module is added here; the matrix, scopes, role panels and approval rules pick it up from this file.
 */
 
 return [
@@ -23,11 +25,13 @@ return [
         'sensitive' => 'Sensitive data',
     ],
 
+    // Data access scope, narrowest first. A wider one also covers the narrower ones. To add a scope (e.g. branch),
+    // put it here in order and add its query to App\Support\Access::limit().
     'scopes' => [
-        'own' => 'Own record',
-        'team' => 'Team (reports to them)',
-        'department' => 'Own department',
-        'all' => 'All employees',
+        'own' => 'Self only',
+        'team' => 'Team / direct reports',
+        'department' => 'Departmental',
+        'all' => 'Global (all employees)',
     ],
 
     'modules' => [
@@ -36,7 +40,7 @@ return [
         ]],
         'onboarding' => ['label' => 'Onboarding and profile', 'branches' => [
             'directory' => ['label' => 'Employee directory', 'hint' => 'Basic fields only: name, photo, title, department, work contact', 'actions' => ['view', 'export']],
-            'employee_profiles' => ['label' => 'Employee profiles (full detail)', 'hint' => 'Sensitive data: NID or passport number and file', 'actions' => ['view', 'sensitive'], 'scoped' => true],
+            'employee_profiles' => ['label' => 'Employee profiles (full detail)', 'hint' => 'Sensitive data: NID or passport number and file', 'actions' => ['view', 'sensitive'], 'scoped' => true, 'sensitive' => true],
             'add_employee' => ['label' => 'Add employee', 'hint' => 'Create employees and invite them to the portal', 'actions' => ['create', 'invite']],
             'work_details' => ['label' => 'Edit work details', 'actions' => ['update']],
             'onboarding' => ['label' => 'Onboarding checklist', 'actions' => ['view']],
@@ -51,18 +55,24 @@ return [
             'org_structure' => ['label' => 'Departments and positions', 'actions' => ['view', 'create', 'update', 'delete', 'export']],
             'grades' => ['label' => 'Grades master', 'actions' => ['view', 'create', 'update', 'delete']],
             'role_assignments' => ['label' => 'Role, grade and reporting', 'actions' => ['view', 'update']],
+            'reporting_lines' => ['label' => 'Reporting line setup', 'hint' => 'Line manager, dotted-line manager and fallback approver', 'actions' => ['view', 'update', 'export']],
             'document_setup' => ['label' => 'Document setup', 'actions' => ['view', 'create', 'update', 'delete']],
             'document_requirements' => ['label' => 'Document requirements', 'actions' => ['view', 'update']],
             'document_types' => ['label' => 'Document category and type', 'actions' => ['view', 'create', 'update', 'delete']],
         ]],
+        'workflows' => ['label' => 'Approval workflows', 'branches' => [
+            'delegations' => ['label' => 'Approval delegation', 'hint' => 'Who covers for an approver while they are away', 'actions' => ['view', 'create', 'update', 'delete']],
+            'approval_rules' => ['label' => 'Approver rules', 'hint' => 'Who approves each workflow: reporting manager, department head, a role and so on', 'actions' => ['view', 'update'], 'risk' => 'high'],
+            'sla' => ['label' => 'SLA and auto-escalation', 'hint' => 'Deadlines, reminders and where overdue approvals go', 'actions' => ['view', 'create', 'update'], 'risk' => 'high'],
+        ]],
         'admin' => ['label' => 'Reporting and admin', 'branches' => [
             'reports' => ['label' => 'Reports', 'actions' => ['view', 'export']],
-            'imports' => ['label' => 'Import employees', 'actions' => ['create']],
+            'imports' => ['label' => 'Import employees', 'actions' => ['create'], 'risk' => 'high'],
             'company' => ['label' => 'Company settings', 'actions' => ['view', 'update']],
-            'users' => ['label' => 'Users', 'hint' => 'Change role, deactivate. Only for people ranked below them.', 'actions' => ['view', 'update']],
-            'roles' => ['label' => 'Roles and access', 'actions' => ['view', 'create', 'update', 'delete']],
+            'users' => ['label' => 'User role assignment', 'hint' => 'Request roles for people ranked below them, deactivate accounts. A Super Admin approves every role change.', 'actions' => ['view', 'update'], 'risk' => 'high'],
+            'roles' => ['label' => 'Role management and permissions', 'actions' => ['view', 'create', 'update', 'delete'], 'risk' => 'high'],
             'audit' => ['label' => 'Audit log', 'actions' => ['view', 'export']],
-            'sent_emails' => ['label' => 'Sent emails', 'hint' => 'Invite emails contain temporary passwords', 'actions' => ['view']],
+            'sent_emails' => ['label' => 'Sent emails', 'hint' => 'Invite emails contain temporary passwords', 'actions' => ['view'], 'sensitive' => true],
         ]],
     ],
 
@@ -73,10 +83,19 @@ return [
         'sent_emails.view',
     ],
 
+    /*
+    | Permissions that open sensitive personal data. Each one is a switch on the Create role panel, and a role
+    | without it sees the data masked. When payroll is added, its salary permission goes here too,
+    | e.g. 'salary.view' => 'Salary and compensation'.
+    */
+    'sensitive' => [
+        'employee_profiles.sensitive' => 'Identity data: NID or passport number and file',
+    ],
+
     // Built-in roles. Super Admin is a system role: always everything, cannot be edited.
     'roles' => [
-        'super-admin' => ['name' => 'Super Admin', 'rank' => 100],
-        'admin' => ['name' => 'Admin', 'rank' => 50, 'permissions' => [
+        'super-admin' => ['name' => 'Super Admin', 'code' => 'SUPER_ADMIN', 'rank' => 100, 'description' => 'Full access to everything, including access control itself. Cannot be changed.'],
+        'admin' => ['name' => 'Admin', 'code' => 'ADMIN', 'rank' => 50, 'description' => 'HR administration: employees, documents and master data for the whole company.', 'permissions' => [
             'profile.update',
             'directory.view', 'directory.export',
             'employee_profiles.view', 'employee_profiles.sensitive',
@@ -86,7 +105,7 @@ return [
             'tracking.view', 'tracking.update', 'tracking.export',
             'org_structure.view', 'org_structure.create', 'org_structure.update', 'org_structure.export',
             'grades.view', 'grades.create', 'grades.update',
-            'role_assignments.view', 'role_assignments.update',
+            'role_assignments.view', 'role_assignments.update', 'reporting_lines.view', 'reporting_lines.update', 'delegations.view', 'delegations.create', 'delegations.update', 'sla.view', 'approval_rules.view', 'approval_rules.update',
             'document_setup.view', 'document_setup.create', 'document_setup.update',
             'document_requirements.view', 'document_requirements.update',
             'document_types.view', 'document_types.create', 'document_types.update',
@@ -95,10 +114,10 @@ return [
         ]],
         // Approved design: a Line Manager sees their direct reports (reporting manager = them), is kept informed of
         // their team's profile changes and document status, but does not approve profile changes (HR does).
-        'line-manager' => ['name' => 'Line Manager', 'rank' => 30,
+        'line-manager' => ['name' => 'Line Manager', 'code' => 'LINE_MGR', 'rank' => 30, 'description' => 'Sees their direct reports and is kept informed of their team.',
             'permissions' => ['profile.update', 'directory.view', 'employee_profiles.view', 'profile_changes.view', 'tracking.view'],
             'scopes' => ['employee_profiles' => 'team', 'profile_changes' => 'team', 'tracking' => 'team']],
-        'employee' => ['name' => 'Employee', 'rank' => 10, 'permissions' => ['profile.update', 'directory.view']],
+        'employee' => ['name' => 'Employee', 'code' => 'EMPLOYEE', 'rank' => 10, 'description' => 'Self-service: their own profile and HR documents.', 'permissions' => ['profile.update', 'directory.view']],
     ],
 
     // Ready-made starting points offered when a Super Admin creates a new role.

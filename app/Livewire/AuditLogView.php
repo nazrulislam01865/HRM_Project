@@ -3,10 +3,13 @@
 namespace App\Livewire;
 
 use App\Models\AuditLog;
+use App\Support\RequiresPermission;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 
 class AuditLogView extends Component
 {
+    #[Url(except: '')]
     public string $search = '';
 
     public string $event = '';
@@ -37,11 +40,15 @@ class AuditLogView extends Component
                 return $k.': '.($v['from'] ?: '—').' → '.($v['to'] ?: '—');
             }
 
+            if (is_array($v) && ! array_is_list($v)) {
+                return $k.': '.self::summarize($v);
+            }
+
             return $k.': '.(is_array($v) ? (count($v) ? implode(', ', $v) : '—') : $v);
         })->implode('; ');
     }
 
-    #[\App\Support\RequiresPermission('audit.export')]
+    #[RequiresPermission('audit.export')]
     public function export()
     {
         $rows = $this->query()->limit(5000)->get();

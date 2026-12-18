@@ -2,19 +2,22 @@
 
 namespace App\Livewire;
 
-use App\Mail\EmployeeInvited;
-use App\Models\Role;
-use App\Models\User;
-use Illuminate\Support\Facades\Mail;
-use Illuminate\Support\Str;
+use App\Models\AuditLog;
 use App\Models\Department;
 use App\Models\Employee;
+use App\Models\EmployeeDraft;
 use App\Models\HrDocument;
 use App\Models\Position;
+use App\Models\User;
 use App\Rules\PersonName;
+use App\Rules\PhoneNumber;
 use App\Services\DocumentService;
+use App\Services\EmployeeInvitation;
+use App\Support\RequiresPermission;
 use App\Support\SafeHtml;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Livewire\Component;
 
 class EmployeeForm extends Component
@@ -109,7 +112,7 @@ class EmployeeForm extends Component
         // Continue a saved draft: /employees/create?draft=3
         $id = (int) request()->query('draft');
         if ($id && auth()->user()->can('add_employee.create')) {
-            $draft = \App\Models\EmployeeDraft::findOrFail($id);
+            $draft = EmployeeDraft::findOrFail($id);
             $this->draftId = $draft->id;
             foreach (self::DRAFT_FIELDS as $field) {
                 if (array_key_exists($field, $draft->data)) {
@@ -123,7 +126,7 @@ class EmployeeForm extends Component
     }
 
     /** Keep what has been typed so far, without checking it, so the employee can be finished later. */
-    #[\App\Support\RequiresPermission('add_employee.create')]
+    #[RequiresPermission('add_employee.create')]
     public function saveDraft()
     {
         $this->resetErrorBag();
@@ -133,26 +136,26 @@ class EmployeeForm extends Component
         }
 
         $label = trim($this->firstName.' '.$this->lastName) ?: (trim($this->workEmail) ?: 'Untitled employee');
-        $draft = $this->draftId ? \App\Models\EmployeeDraft::find($this->draftId) : null;
+        $draft = $this->draftId ? EmployeeDraft::find($this->draftId) : null;
 
         if ($draft) {
             $draft->update(['label' => $label, 'data' => $data]);
         } else {
-            $draft = \App\Models\EmployeeDraft::create(['label' => $label, 'data' => $data, 'created_by' => auth()->id()]);
+            $draft = EmployeeDraft::create(['label' => $label, 'data' => $data, 'created_by' => auth()->id()]);
             $this->draftId = $draft->id;
         }
 
-        \App\Models\AuditLog::record('Employee draft saved', 'EmployeeDraft', $label);
+        AuditLog::record('Employee draft saved', 'EmployeeDraft', $label);
         session()->flash('status', "Draft saved for {$label}. Open it from Add employee > Saved drafts to finish later.");
 
         return $this->redirectRoute('employees.create', ['draft' => $draft->id], navigate: true);
     }
 
-    #[\App\Support\RequiresPermission('add_employee.create')]
+    #[RequiresPermission('add_employee.create')]
     public function deleteDraft(int $id): void
     {
-        $draft = \App\Models\EmployeeDraft::findOrFail($id);
-        \App\Models\AuditLog::record('Employee draft deleted', 'EmployeeDraft', $draft->label);
+        $draft = EmployeeDraft::findOrFail($id);
+        AuditLog::record('Employee draft deleted', 'EmployeeDraft', $draft->label);
         $draft->delete();
         if ($this->draftId === $id) {
             $this->draftId = null;
@@ -186,11 +189,13 @@ class EmployeeForm extends Component
             'employmentType' => ['required', Rule::in(Employee::EMPLOYMENT_TYPES)],
             'reportingManagerId' => [
                 'nullable',
-                Rule::exists('employees', 'id')->where('company_id', $companyId),
+                // A line manager comes from the employee's own department.
+                Rule::exists('employees', 'id')->where('company_id', $companyId)->where('department_id', $this->departmentId),
+                ...($this->editingId ? [Rule::notIn([$this->editingId])] : []),
             ],
             'officeSite' => 'nullable|string|max:150',
             'workArrangement' => ['required', Rule::in(Employee::ARRANGEMENTS)],
-            'workPhone' => ['required', 'string', new \App\Rules\PhoneNumber],
+            'workPhone' => ['required', 'string', new PhoneNumber],
             'deadlineChoice' => ['required', Rule::in(['policy', '3', '5', '7', '10', '14', 'custom'])],
             'customDays' => ['exclude_unless:deadlineChoice,custom', 'required', 'integer', 'between:1,60'],
         ];
@@ -250,10 +255,14 @@ class EmployeeForm extends Component
             ]);
         }
     }
+
     /** Positions follow the chosen department, so a stale selection is cleared. */
     public function updatedDepartmentId(): void
     {
         $this->positionId = null;
+        if ($this->reportingManagerId && Employee::whereKey($this->reportingManagerId)->value('department_id') != $this->departmentId) {
+            $this->reportingManagerId = null;
+        }
     }
 
     /** The employee as typed so far (not saved), so documents can be previewed with their details. */
@@ -297,7 +306,7 @@ class EmployeeForm extends Component
     }
 
     /** Open a ticked document to check its details, wording, due date and signing before the employee is added. */
-    #[\App\Support\RequiresPermission('add_employee.create')]
+    #[RequiresPermission('add_employee.create')]
     public function reviewDocument(int $id): void
     {
         $template = HrDocument::assignable()->findOrFail($id);
@@ -338,7 +347,7 @@ class EmployeeForm extends Component
     }
 
     /** Keep what HR checked; the document is sent with these details when the employee is added. */
-    #[\App\Support\RequiresPermission('add_employee.create')]
+    #[RequiresPermission('add_employee.create')]
     public function confirmReview(): void
     {
         $this->resetErrorBag();
@@ -358,7 +367,7 @@ class EmployeeForm extends Component
             $errors['reviewDue'] = 'Choose a due date from today onwards.';
         }
         if ($errors) {
-            throw \Illuminate\Validation\ValidationException::withMessages($errors);
+            throw ValidationException::withMessages($errors);
         }
 
         $defaults = $service->defaults($this->draftEmployee(), array_keys($this->reviewValues));
@@ -379,13 +388,13 @@ class EmployeeForm extends Component
     }
 
     /** Save corrected work details of an existing employee. */
-    #[\App\Support\RequiresPermission('work_details.update')]
+    #[RequiresPermission('work_details.update')]
     public function update()
     {
         abort_unless($this->editingId && auth()->user()->can('work_details.update'), 403);
         $employee = Employee::findOrFail($this->editingId);
         $this->workEmail = strtolower(trim($this->workEmail));
-        $this->validate($this->workRules(), [], $this->workAttributes());
+        $this->validate($this->workRules(), ['reportingManagerId.exists' => 'The reporting manager must be in the same department.'], $this->workAttributes());
 
         $employee->fill([
             'first_name' => trim($this->firstName), 'last_name' => trim($this->lastName),
@@ -408,14 +417,14 @@ class EmployeeForm extends Component
         // The login follows the work email and name.
         $employee->user?->update(['email' => $employee->work_email, 'name' => $employee->display_name]);
         if ($changed) {
-            \App\Models\AuditLog::record('Employee work details updated', 'Employee', $employee->employee_code.' '.$employee->display_name, ['fields' => $changed]);
+            AuditLog::record('Employee work details updated', 'Employee', $employee->employee_code.' '.$employee->display_name, ['fields' => $changed]);
         }
         session()->flash('status', $changed ? 'Work details updated.' : 'Nothing changed.');
 
         return $this->redirectRoute('employees.show', $employee, navigate: true);
     }
 
-    #[\App\Support\RequiresPermission('add_employee.create')]
+    #[RequiresPermission('add_employee.create')]
     public function save()
     {
         abort_if($this->editingId, 403);
@@ -427,6 +436,7 @@ class EmployeeForm extends Component
             'documentIds' => ['array'],
             'documentIds.*' => [Rule::exists('hr_documents', 'id')->where('company_id', $companyId)->whereNull('archived_at')->where('status', 'active')],
         ], [
+            'reportingManagerId.exists' => 'The reporting manager must be in the same department.',
             'documentIds.*.exists' => 'One of the ticked documents is no longer available (archived or back in draft). Untick it and try again.',
         ], $this->workAttributes());
 
@@ -466,10 +476,10 @@ class EmployeeForm extends Component
             'status' => $this->joinDate > now()->toDateString() ? 'pre_join' : 'active',
         ]);
 
-        \App\Models\AuditLog::record('Employee added', 'Employee', $employee->employee_code.' '.$employee->display_name);
+        AuditLog::record('Employee added', 'Employee', $employee->employee_code.' '.$employee->display_name);
         $message = 'Employee added.';
         if ($this->createLogin) {
-            $message .= ' '.app(\App\Services\EmployeeInvitation::class)->invite($employee);
+            $message .= ' '.app(EmployeeInvitation::class)->invite($employee);
         }
 
         // Ticked documents were reviewed in this form (details, wording, due date, signing); they go out now.
@@ -522,9 +532,8 @@ class EmployeeForm extends Component
         }
         // The employee now exists, so the draft it came from is no longer needed.
         if ($this->draftId) {
-            \App\Models\EmployeeDraft::whereKey($this->draftId)->delete();
+            EmployeeDraft::whereKey($this->draftId)->delete();
         }
-
 
         session()->flash('status', $message);
 
@@ -538,12 +547,14 @@ class EmployeeForm extends Component
             'positions' => $this->departmentId
                 ? Position::where('department_id', $this->departmentId)->where('is_active', true)->orderBy('name')->get()
                 : collect(),
-            'managers' => Employee::orderBy('display_name')->get(['id', 'display_name', 'employee_code']),
+            'managers' => $this->departmentId
+                ? Employee::where('department_id', $this->departmentId)->when($this->editingId, fn ($q) => $q->where('id', '!=', $this->editingId))->orderBy('display_name')->get(['id', 'display_name', 'employee_code'])
+                : collect(),
             'templates' => HrDocument::assignable()->orderBy('title')->get(),
             'countries' => Employee::COUNTRIES,
             'types' => Employee::EMPLOYMENT_TYPES,
             'arrangements' => Employee::ARRANGEMENTS,
-            'drafts' => $this->editingId ? collect() : \App\Models\EmployeeDraft::with('author')->latest('updated_at')->get(),
+            'drafts' => $this->editingId ? collect() : EmployeeDraft::with('author')->latest('updated_at')->get(),
             'editing' => $this->editingId ? Employee::find($this->editingId) : null,
         ] + $this->reviewData());
     }

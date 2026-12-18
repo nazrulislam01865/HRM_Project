@@ -1,16 +1,18 @@
 <?php
 
+use App\Livewire\CompanySetup;
 use App\Livewire\EmployeeDirectory;
 use App\Livewire\MasterData;
 use App\Livewire\ProfileChangeReview;
 use App\Livewire\RoleManager;
+use App\Livewire\RolePermissions;
 use App\Livewire\UserManager;
 use App\Models\Company;
 use App\Models\Department;
-use App\Models\Employee;
 use App\Models\ProfileChangeRequest;
 use App\Models\Role;
 use App\Models\User;
+use App\Models\UserRole;
 use App\Support\Access;
 use Livewire\Livewire;
 
@@ -45,10 +47,10 @@ test('admin adds employees but cannot delete master data, change company setting
     expect(Department::find($dept->id))->not->toBeNull();
 
     test()->get('/company')->assertOk()->assertSee('Only a Super Admin can change them');
-    Livewire::test(App\Livewire\CompanySetup::class)->set('name', 'Hacked')->call('save')->assertForbidden();
+    Livewire::test(CompanySetup::class)->set('name', 'Hacked')->call('save')->assertForbidden();
     test()->get('/sent-emails')->assertForbidden();
-    test()->get('/roles?role='.$roles['employee']->id)->assertOk()->assertSee('Only a Super Admin can change them');
-    Livewire::test(RoleManager::class)->call('save')->assertForbidden();
+    test()->get('/roles')->assertOk()->assertSee('Only a Super Admin creates, changes or deletes them');
+    Livewire::test(RoleManager::class)->call('openCreate')->assertForbidden();
 });
 
 test('a view-only role sees the page but every change it posts is refused', function () {
@@ -108,7 +110,8 @@ test('the built-in Line Manager sees only their team, is kept informed, and does
     test()->actingAs($managerUser);
     test()->get(route('employees.show', $report))->assertOk();
     test()->get(route('employees.show', $outsider))->assertForbidden();
-    test()->get(route('approvals'))->assertForbidden();
+    // My approvals is open to every employee (it lists only what is assigned to them).
+    test()->get(route('approvals'))->assertOk();
 
     $teamRequest = ProfileChangeRequest::withoutGlobalScopes()->create(['company_id' => $company->id, 'employee_id' => $report->id, 'reason' => 'x', 'changes' => [], 'status' => 'pending']);
     ProfileChangeRequest::withoutGlobalScopes()->create(['company_id' => $company->id, 'employee_id' => $outsider->id, 'reason' => 'x', 'changes' => [], 'status' => 'pending']);
@@ -119,7 +122,7 @@ test('the built-in Line Manager sees only their team, is kept informed, and does
     test()->get(route('profile-changes'))->assertOk()->assertSee('Team Profile Changes')->assertDontSee('Approve Selected');
 
     // "My team" in the directory lists only their direct reports.
-    $ids = Livewire::test(\App\Livewire\EmployeeDirectory::class)->call('toggleTeam')->viewData('employees')->pluck('id')->all();
+    $ids = Livewire::test(EmployeeDirectory::class)->call('setCircle', 'team')->viewData('employees')->pluck('id')->all();
     expect($ids)->toBe([$report->id]);
 
     // Dashboard and tracking show the team, without HR-only buttons.
@@ -129,9 +132,11 @@ test('the built-in Line Manager sees only their team, is kept informed, and does
 test('ranks: admins manage employees only, cannot hand out Admin, and the last Super Admin stays', function () {
     [$company, $super, $admin, $employeeUser, $roles] = accessCompany();
     $otherAdmin = User::factory()->create(['company_id' => $company->id, 'role_id' => $roles['admin']->id]);
+    $ask = fn (User $target, Role $role, string $kind = 'main') => Livewire::test(UserManager::class)->call('openAssign', $target->id)
+        ->set('roleId', (string) $role->id)->set('kind', $kind)->set('reason', 'Needed for the audit')->call('submit');
 
     test()->actingAs($admin);
-    Livewire::test(UserManager::class)->call('changeRole', $employeeUser->id, $roles['admin']->id);
+    $ask($employeeUser, $roles['admin'])->assertHasErrors('targetIds');
     expect($employeeUser->fresh()->role_id)->toBe($roles['employee']->id);
     Livewire::test(UserManager::class)->call('toggleActive', $otherAdmin->id);
     expect($otherAdmin->fresh()->is_active)->toBeTrue();
@@ -139,40 +144,40 @@ test('ranks: admins manage employees only, cannot hand out Admin, and the last S
     expect($super->fresh()->is_active)->toBeTrue();
     Livewire::test(UserManager::class)->call('toggleActive', $employeeUser->id);
     expect($employeeUser->fresh()->is_active)->toBeFalse();
+    $employeeUser->forceFill(['is_active' => true])->save();
 
+    // The sole Super Admin's change applies at once (flagged); nobody else could approve it.
     test()->actingAs($super);
-    Livewire::test(UserManager::class)->call('changeRole', $employeeUser->id, $roles['admin']->id);
-    expect($employeeUser->fresh()->role_id)->toBe($roles['admin']->id);
+    $ask($employeeUser, $roles['admin'])->assertHasNoErrors();
+    expect($employeeUser->fresh()->role_id)->toBe($roles['admin']->id)
+        ->and(UserRole::where('user_id', $employeeUser->id)->first()->compensating)->toBeTrue();
 
-    // A Super Admin may appoint or step down another Super Admin, never themself.
+    // With a second Super Admin, a Super Admin's request waits for the other one.
     $secondSuper = User::factory()->create(['company_id' => $company->id, 'role_id' => $roles['super-admin']->id]);
-    Livewire::test(UserManager::class)->call('changeRole', $secondSuper->id, $roles['admin']->id);
-    expect($secondSuper->fresh()->role_id)->toBe($roles['admin']->id);
-    Livewire::test(UserManager::class)->call('changeRole', $super->id, $roles['admin']->id);
+    $ask($secondSuper, $roles['admin'])->assertHasNoErrors();
+    expect($secondSuper->fresh()->role_id)->toBe($roles['super-admin']->id);
+    $ask($super, $roles['admin'])->assertHasErrors('targetIds'); // never themself
     Livewire::test(UserManager::class)->call('toggleActive', $super->id);
     expect($super->fresh()->role_id)->toBe($roles['super-admin']->id)->and($super->fresh()->is_active)->toBeTrue();
 });
 
-test('someone with roles.update cannot grant protected keys or keys they do not hold, and cannot edit their own role', function () {
+test('only a Super Admin changes role permissions; others with roles.update are refused', function () {
     [$company] = accessCompany();
     $editorRole = Role::create(['company_id' => $company->id, 'name' => 'Access officer', 'rank' => 50, 'permissions' => ['roles.view', 'directory.view', 'reports.view']]);
-    // Protected keys can only be put on a role by a Super Admin; set it directly for this test.
     $editorRole->forceFill(['permissions' => [...$editorRole->permissions, 'roles.update']])->saveQuietly();
     $target = Role::create(['company_id' => $company->id, 'name' => 'Clerk', 'rank' => 20, 'permissions' => ['directory.view']]);
     test()->actingAs(User::factory()->create(['company_id' => $company->id, 'role_id' => $editorRole->id]));
 
-    Livewire::test(RoleManager::class)->call('select', $target->id)
-        ->set('permissions', ['directory.view', 'reports.view', 'audit.view', 'grades.delete'])->call('save')->assertHasNoErrors();
-    expect($target->fresh()->permissions)->toBe(['directory.view', 'reports.view']);
-
-    Livewire::test(RoleManager::class)->call('select', $editorRole->id)->call('save')->assertForbidden();
+    test()->get(route('roles.permissions', $target))->assertOk()->assertSee('Only a Super Admin can change it');
+    Livewire::test(RolePermissions::class, ['role' => $target])->set('permissions', ['directory.view', 'reports.view'])->call('save')->assertForbidden();
+    expect($target->fresh()->permissions)->toBe(['directory.view']);
 });
 
 test('the Super Admin role is locked to everything and built-in roles cannot be deleted', function () {
     [$company, $super, , , $roles] = accessCompany();
     test()->actingAs($super);
 
-    Livewire::test(RoleManager::class)->call('select', $roles['super-admin']->id)->assertSee('cannot be changed')->call('save')->assertForbidden();
+    Livewire::test(RolePermissions::class, ['role' => $roles['super-admin']])->assertSee('cannot be changed')->call('save')->assertForbidden();
     Livewire::test(RoleManager::class)->call('delete', $roles['employee']->id);
     expect(Role::find($roles['employee']->id))->not->toBeNull();
     Livewire::test(RoleManager::class)->call('setMode', 'compare')->assertSee('Super Admin')->assertSee('Admin')->assertSee('Employee');

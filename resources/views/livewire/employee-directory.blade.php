@@ -30,6 +30,10 @@
                     @class(['flex h-9 w-10 items-center justify-center border-l border-slate-300', 'bg-blue-50 text-[var(--brand)]' => $layout === 'grid', 'bg-white text-slate-600 hover:bg-slate-50' => $layout !== 'grid'])>
                 <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>
             </button>
+            <button type="button" wire:click="setLayout('org')" title="By department and position" aria-label="By department and position" aria-pressed="{{ $layout === 'org' ? 'true' : 'false' }}"
+                    @class(['flex h-9 w-10 items-center justify-center border-l border-slate-300', 'bg-blue-50 text-[var(--brand)]' => $layout === 'org', 'bg-white text-slate-600 hover:bg-slate-50' => $layout !== 'org'])>
+                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-2h12v2"/></svg>
+            </button>
         </div>
     </x-page-header>
 
@@ -62,6 +66,23 @@
             <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-violet-50 text-violet-600"><svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7M5.5 9.5V20h13V9.5"/></svg></span>
             <div><p class="text-sm text-slate-500">Remote / WFH</p><p class="text-3xl font-bold">{{ $remote }}</p><p class="text-xs text-slate-500">Remote work arrangement</p></div>
         </button>
+    </div>
+
+    {{-- Whose people: everyone, my department, my team --}}
+    <div class="mb-4 flex flex-wrap items-center gap-3">
+        <div class="inline-flex overflow-hidden rounded-lg border border-slate-300 bg-white text-sm" role="group" aria-label="Show people">
+            @foreach (['' => ['Everyone', 'Everyone in the company'], 'department' => ['My department', 'Everyone in your department'], 'team' => ['My team', $leads ? 'The people you lead' : 'Colleagues in the same position as you']] as $value => [$label, $hint])
+                <button type="button" wire:click="setCircle('{{ $value }}')" title="{{ $hint }}" aria-pressed="{{ $circle === $value ? 'true' : 'false' }}"
+                        @class(['px-3 py-2 sm:px-4', 'border-l border-slate-300' => $value !== '', 'bg-[var(--brand)] font-medium text-white' => $circle === $value, 'text-slate-700 hover:bg-slate-50' => $circle !== $value])>
+                    {{ $label }} <span @class(['ml-1 text-xs', 'text-white/80' => $circle === $value, 'text-slate-500' => $circle !== $value])>{{ $circleCounts[$value] }}</span>
+                </button>
+            @endforeach
+        </div>
+        <p class="text-xs text-slate-500">
+            @if ($circle === 'team'){{ $leads ? 'People you lead: your direct reports and the departments you look after.' : 'Colleagues in the same position and department as you.' }}
+            @elseif ($circle === 'department')Everyone in your department{{ $leads ? ' and the departments you look after' : '' }}.
+            @else Everyone in the company. Switch to the department view to see it by department and position.@endif
+        </p>
     </div>
 
     {{-- Filters --}}
@@ -118,12 +139,6 @@
 
         <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
             <div class="flex flex-wrap gap-2" role="group" aria-label="Quick filters">
-                @if ($teamCount > 0 || $team)
-                    <button type="button" wire:click="toggleTeam" aria-pressed="{{ $team ? 'true' : 'false' }}" title="People who report to you"
-                            @class(['rounded-full border px-3 py-1 text-sm', 'border-[var(--brand)] bg-blue-50 font-medium text-[var(--brand)]' => $team, 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50' => ! $team])>
-                        My team ({{ $teamCount }})
-                    </button>
-                @endif
                 @foreach ($chips as $key => $label)
                     <button type="button" wire:click="setChip('{{ $key }}')" aria-pressed="{{ $chip === $key ? 'true' : 'false' }}"
                             @class(['rounded-full border px-3 py-1 text-sm', 'border-[var(--brand)] bg-blue-50 font-medium text-[var(--brand)]' => $chip === $key, 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50' => $chip !== $key])>
@@ -141,7 +156,49 @@
         </div>
     </div>
 
-    @if ($layout === 'grid')
+    @if ($layout === 'org')
+        {{-- By department, then position --}}
+        <div class="space-y-3">
+            @forelse ($groups as $department => $positions)
+                @php $count = $positions->flatten()->count(); @endphp
+                <details class="card group p-0" open wire:key="dept-{{ \Illuminate\Support\Str::slug($department) }}">
+                    <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+                        <span class="flex items-center gap-2">
+                            <svg class="h-4 w-4 text-slate-400 transition group-open:rotate-90" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+                            <span class="font-semibold text-slate-900">{{ $department }}</span>
+                            <span class="badge bg-slate-100 text-slate-700">{{ $count }} {{ \Illuminate\Support\Str::plural('person', $count) }}</span>
+                        </span>
+                        <span class="text-xs text-slate-500">{{ $positions->count() }} {{ \Illuminate\Support\Str::plural('position', $positions->count()) }}</span>
+                    </summary>
+                    <div class="space-y-4 border-t border-slate-100 px-4 py-4">
+                        @foreach ($positions as $position => $people)
+                            <section aria-label="{{ $position }} in {{ $department }}">
+                                <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{{ $position }} <span class="font-normal">({{ $people->count() }})</span></h3>
+                                <ul class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                                    @foreach ($people as $employee)
+                                        <li class="flex items-center gap-3 rounded-lg border border-slate-200 p-2.5" wire:key="org-{{ $employee->id }}">
+                                            <x-avatar :employee="$employee" size="h-9 w-9" />
+                                            <div class="min-w-0">
+                                                @can('view', $employee)
+                                                    <a href="{{ route('employees.show', $employee) }}" wire:navigate class="block truncate text-sm font-medium text-[var(--brand)] hover:underline">{{ $employee->display_name }}</a>
+                                                @else
+                                                    <p class="truncate text-sm font-medium text-slate-900">{{ $employee->display_name }}</p>
+                                                @endcan
+                                                <p class="truncate text-xs text-slate-500">{{ $employee->work_email }}</p>
+                                                @if (($heads[$department] ?? null) === $employee->id)<span class="badge mt-0.5 bg-violet-100 text-violet-800">Head of department</span>@endif
+                                            </div>
+                                        </li>
+                                    @endforeach
+                                </ul>
+                            </section>
+                        @endforeach
+                    </div>
+                </details>
+            @empty
+                <div class="card text-center text-slate-500">No employees found.</div>
+            @endforelse
+        </div>
+    @elseif ($layout === 'grid')
         {{-- Card view --}}
         <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
             @forelse ($employees as $employee)
@@ -262,7 +319,7 @@
     @endif
 
     {{-- Pagination --}}
-    <div class="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+    <div @class(['mt-4 flex flex-wrap items-center justify-between gap-3 text-sm', 'hidden' => $layout === 'org'])>
         <span class="text-slate-600">Showing {{ $employees->firstItem() ?? 0 }}–{{ $employees->lastItem() ?? 0 }} of {{ $employees->total() }} employees</span>
         <div class="flex flex-wrap items-center gap-3">
             <label class="flex items-center gap-2 text-slate-600">Rows per page

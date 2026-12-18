@@ -2,10 +2,15 @@
 
 namespace App\Livewire;
 
-use App\Models\EmployeeProfile;
+use App\Models\AuditLog;
+use App\Models\Employee;
 use App\Models\ProfileChangeRequest;
+use App\Models\User;
+use App\Services\ProfileChangeDecision;
+use App\Support\Access;
+use App\Support\RequiresPermission;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Notifications\DatabaseNotification;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -80,7 +85,7 @@ class ProfileChangeReview extends Component
         unset($this->rejecting[$requestId], $this->comment[$requestId]);
     }
 
-    #[\App\Support\RequiresPermission('profile_changes.approve')]
+    #[RequiresPermission('profile_changes.approve')]
     public function decide(int $requestId, string $decision): void
     {
         abort_unless(in_array($decision, ['approved', 'rejected'], true), 422);
@@ -106,7 +111,7 @@ class ProfileChangeReview extends Component
     }
 
     /** The top bar's "Approve All Selected": approves every selection that isn't mid-rejection. */
-    #[\App\Support\RequiresPermission('profile_changes.approve')]
+    #[RequiresPermission('profile_changes.approve')]
     public function approveAllSelected(): void
     {
         foreach ($this->selected as $requestId => $keys) {
@@ -121,80 +126,59 @@ class ProfileChangeReview extends Component
 
     private function apply(int $requestId, string $decision, array $keys, string $comment): void
     {
-        $request = self::reviewable()->with('employee.user')->findOrFail($requestId);
-        $changes = $request->changes;
-        $profile = $request->employee->profileRecord();
-        $data = $profile->data ?? [];
-        $before = [...array_keys($profile->files()), ...collect($request->changes)->flatMap(fn ($c) => array_keys(EmployeeProfile::filesIn($c['payload'] ?? null)))->all()];
+        app(ProfileChangeDecision::class)->decide(self::reviewable()->findOrFail($requestId), $decision, $keys, $comment, auth()->user());
+    }
 
-        foreach ($changes as &$change) {
-            if ($change['decision'] === 'pending' && in_array($change['key'], $keys, true)) {
-                $change['decision'] = $decision;
-                $payload = $change['payload'] ?? null;
+    /** Rejections the employee asked this user to look at again. */
+    private function appeals()
+    {
+        return self::reviewable()->with(['employee', 'decider'])->where('follow_up', 'appealed')->oldest('appealed_at')->get()
+            ->filter(fn (ProfileChangeRequest $r) => $r->secondReviewers()->contains('id', auth()->id()))->values();
+    }
 
-                if ($decision === 'approved') {
-                    match ($change['key']) {
-                        'education' => $profile->education = $payload,
-                        'employment' => $profile->employment = $payload,
-                        'id_document' => $profile->fill(array_filter([
-                            'id_document_path' => $payload['path'] ?? null,
-                            'id_document_name' => $payload['name'] ?? null,
-                            'id_document_type' => $payload['type'] ?? null,
-                            'id_document_number' => $payload['number'] ?? null,
-                        ], fn ($v) => $v !== null)),
-                        'attachments' => $profile->attachments = $payload,
-                        default => $data[$change['key']] = $change['requested'],
-                    };
-                } else {
-                    $change['comment'] = $comment;
-                    if (! empty($change['initial'])) {
-                        // Part of a first submission: the rejected information is taken off the profile.
-                        match ($change['key']) {
-                            'education' => $profile->education = [],
-                            'employment' => $profile->employment = [],
-                            'id_document' => $profile->fill(['id_document_path' => null, 'id_document_name' => null, 'id_document_type' => null, 'id_document_number' => null]),
-                            'attachments' => $profile->attachments = [],
-                            default => $data[$change['key']] = '',
-                        };
-                    }
-                }
+    /** @var array<int, string> request id => reply when keeping a rejection */
+    public array $appealReply = [];
+
+    #[RequiresPermission('profile_changes.approve')]
+    public function overturn(int $requestId): void
+    {
+        $request = $this->appeals()->firstWhere('id', $requestId) ?? abort(403);
+        $keys = collect($request->rejectedChanges())->pluck('key')->all();
+        $reopened = [];
+        foreach ($request->changes as $change) {
+            if (in_array($change['key'], $keys, true)) {
+                $change['decision'] = 'pending';
+                unset($change['comment']);
             }
+            $reopened[] = $change;
         }
-        unset($change);
+        ProfileChangeRequest::whereKey($request->id)->update(['changes' => json_encode($reopened), 'status' => 'pending']);
+        $this->apply($request->id, 'approved', $keys, '');
+        $request->refresh()->update(['follow_up' => 'overturned', 'appeal_decided_by' => auth()->id(), 'appeal_decided_at' => now()]);
+        AuditLog::record('Rejection overturned on second review', 'Employee', $request->employee->employee_code.' '.$request->employee->display_name, ['fields' => $keys]);
+        session()->flash('status', 'Approved on second review. '.$request->employee->display_name.' has been told.');
+    }
 
-        $pending = collect($changes)->where('decision', 'pending')->count();
-        $approved = collect($changes)->where('decision', 'approved')->count();
-        $status = $pending > 0 ? 'pending' : ($approved === 0 ? 'rejected' : (collect($changes)->where('decision', 'rejected')->count() ? 'partial' : 'approved'));
+    #[RequiresPermission('profile_changes.approve')]
+    public function uphold(int $requestId): void
+    {
+        $request = $this->appeals()->firstWhere('id', $requestId) ?? abort(403);
+        $reply = trim($this->appealReply[$requestId] ?? '');
+        if (mb_strlen($reply) < 5) {
+            $this->addError('appealReply.'.$requestId, 'Tell the employee why the rejection stays.');
 
-        $profile->data = $data;
-        $profile->save();
-        $request->changes = $changes;
-        $request->status = $status;
-        $request->save();
-        $profile->pruneFiles($before);
-        \App\Models\AuditLog::record('Profile change '.$decision, 'Employee', $request->employee->employee_code.' '.$request->employee->display_name, ['fields' => $keys] + ($comment !== '' ? ['comment' => $comment] : []));
-        $request->update([
-            'changes' => $changes, 'status' => $status,
-            'decided_by' => $pending === 0 ? auth()->id() : null,
-            'decided_at' => $pending === 0 ? now() : null,
-        ]);
-
-        // Nothing of this employee's is left to check: documents waiting for their details can go out
-        // (whichever request was decided last, so a correction sent meanwhile cannot leave them stuck).
-        if ($pending === 0 && $request->employee->profile?->submitted_at
-            && ! $request->employee->changeRequests()->where('status', 'pending')->exists()) {
-            app(\App\Services\DocumentService::class)->releaseWaiting($request->employee);
+            return;
         }
-
-        if ($request->employee->user && $pending === 0) {
-            DatabaseNotification::forceCreate([
-                'id' => (string) Str::uuid(), 'type' => 'profile-change-decided',
-                'notifiable_type' => $request->employee->user::class, 'notifiable_id' => $request->employee->user->id,
-                // Links to the employee's change history, where each field's decision and HR comment are shown.
-                'data' => ['title' => 'Profile change '.$status, 'body' => 'HR reviewed your profile change request. Open it to see the decision and any comment.',
-                    'action_url' => route('employees.show', ['employee' => $request->employee_id, 'tab' => 'history'])],
-            ]);
+        // Back to the employee: they now fix the information (or keep it as it was, when allowed).
+        $request->update(['follow_up' => 'open', 'appeal_reply' => $reply, 'appeal_decided_by' => auth()->id(), 'appeal_decided_at' => now()]);
+        if ($request->employee->user_id) {
+            DatabaseNotification::forceCreate(['id' => (string) Str::uuid(), 'type' => 'profile-change-decided', 'notifiable_type' => User::class, 'notifiable_id' => $request->employee->user_id,
+                'data' => ['title' => 'Second review: rejection kept', 'body' => $reply.' Please fix the information and send it again.',
+                    'action_url' => route('employees.show', ['employee' => $request->employee_id, 'tab' => 'history'])]]);
         }
+        AuditLog::record('Rejection kept on second review', 'Employee', $request->employee->employee_code.' '.$request->employee->display_name, ['reply' => $reply]);
+        unset($this->appealReply[$requestId]);
+        session()->flash('status', 'Rejection kept. '.$request->employee->display_name.' has been told.');
     }
 
     private function allAcrossSelected(): bool
@@ -211,13 +195,26 @@ class ProfileChangeReview extends Component
      * Requests this reviewer may see: employees inside their scope, never their own
      * (a person's own requests are on their profile, and nobody approves their own).
      */
-    public static function reviewable(?\App\Models\User $user = null): \Illuminate\Database\Eloquent\Builder
+    public static function reviewable(?User $user = null): Builder
     {
         $user ??= auth()->user();
-        $employees = \App\Support\Access::limit(\App\Models\Employee::query(), $user, 'profile_changes')
+        $employees = Access::limit(Employee::query(), $user, 'profile_changes')
             ->where(fn ($q) => $q->whereNull('user_id')->orWhere('user_id', '!=', $user->id))->select('id');
 
-        return ProfileChangeRequest::query()->whereIn('employee_id', $employees);
+        $query = ProfileChangeRequest::query()->whereIn('employee_id', $employees);
+        if (! $user->isSuperAdmin()) {
+            // A request routed to one person (their Reporting Manager, a role...) is decided by them, not by every HR approver.
+            $query->where(fn ($q) => $q
+                ->whereDoesntHave('assignment', fn ($a) => $a->where('status', 'pending')->where(fn ($w) => $w->whereNotNull('approver_id')->orWhere('pool', 'role')))
+                ->orWhereHas('assignment', fn ($a) => $a->where('approver_id', $user->id)));
+        }
+        if (! $user->isSuperAdmin()) {
+            // HR admins' own profiles are for a Super Admin to decide.
+            $hrAdmins = User::withPermission('profile_changes.approve', $user->company_id)->reject(fn ($u) => $u->isSuperAdmin())->pluck('id');
+            $query->whereNotIn('employee_id', Employee::whereIn('user_id', $hrAdmins)->select('id'));
+        }
+
+        return $query;
     }
 
     public function render()
@@ -251,7 +248,7 @@ class ProfileChangeReview extends Component
         }
 
         return view('livewire.profile-change-review', [
-            'requests' => $requests, 'counts' => $counts, 'allAcrossSelected' => $this->allAcrossSelected(),
+            'requests' => $requests, 'counts' => $counts, 'appeals' => $this->appeals(), 'allAcrossSelected' => $this->allAcrossSelected(),
         ]);
     }
 }

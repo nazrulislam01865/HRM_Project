@@ -3,6 +3,11 @@
 namespace App\Livewire;
 
 use App\Models\Employee;
+use App\Models\User;
+use App\Services\EmployeeInvitation;
+use App\Support\BackLink;
+use App\Support\RequiresPermission;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 
 class ProfileView extends Component
@@ -11,39 +16,39 @@ class ProfileView extends Component
 
     public Employee $employee;
 
-    #[\Livewire\Attributes\Url]
+    #[Url]
     public string $tab = 'personal';
 
     public function mount(Employee $employee): void
     {
         abort_unless(auth()->user()->can('view', $employee), 403);
         $this->employee = $employee;
-        if (! in_array($this->tab, ['personal', 'education', 'employment', 'documents', 'history', 'hrdocs'], true)) {
+        if (! in_array($this->tab, ['personal', 'education', 'employment', 'documents', 'history', 'hrdocs'], true) || ($this->tab === 'hrdocs' && ! $employee->receivesHrDocuments())) {
             $this->tab = 'personal';
         }
     }
 
     public function setTab(string $tab): void
     {
-        if (in_array($tab, ['personal', 'education', 'employment', 'documents', 'history', 'hrdocs'], true)) {
+        if (in_array($tab, ['personal', 'education', 'employment', 'documents', 'history', 'hrdocs'], true) && ($tab !== 'hrdocs' || $this->employee->receivesHrDocuments())) {
             $this->tab = $tab;
         }
     }
 
-    #[\Livewire\Attributes\Url(except: '')]
+    #[Url(except: '')]
     public string $from = '';
 
     /** HR gives an employee added without a login their portal access. */
-    #[\App\Support\RequiresPermission('add_employee.invite')]
+    #[RequiresPermission('add_employee.invite')]
     public function invite(): void
     {
         $employee = $this->employee->fresh();
-        if (\App\Models\User::withoutGlobalScopes()->whereRaw('lower(email) = ?', [strtolower((string) $employee->work_email)])->exists()) {
+        if (User::withoutGlobalScopes()->whereRaw('lower(email) = ?', [strtolower((string) $employee->work_email)])->exists()) {
             session()->flash('status', 'Another login already uses '.$employee->work_email.'. Change the work email in “Edit work details” first.');
 
             return;
         }
-        session()->flash('status', 'Invited '.$employee->display_name.' to the portal. '.app(\App\Services\EmployeeInvitation::class)->invite($employee));
+        session()->flash('status', 'Invited '.$employee->display_name.' to the portal. '.app(EmployeeInvitation::class)->invite($employee));
         $this->employee = $employee->fresh();
         $this->redirectRoute('employees.show', $this->employee, navigate: true);
     }
@@ -51,7 +56,7 @@ class ProfileView extends Component
     public function render()
     {
         return view('livewire.profile-view', [
-            'back' => \App\Support\BackLink::for($this->from, ['employee' => $this->employee->id]),
+            'back' => BackLink::for($this->from, ['employee' => $this->employee->id]),
             'profile' => $this->employee->profile,
             'sections' => config('profile.sections'),
         ] + $this->profilePageData($this->employee));

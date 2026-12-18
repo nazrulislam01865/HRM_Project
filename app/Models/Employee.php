@@ -3,8 +3,8 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToCompany;
-use Illuminate\Database\Eloquent\Model;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -36,13 +36,13 @@ class Employee extends Model
 
     protected $fillable = [
         'company_id', 'employee_code', 'display_name', 'work_email', 'department_id', 'position_id', 'grade_id',
-        'join_date', 'work_country', 'office_city', 'employment_type', 'reporting_manager_id',
+        'join_date', 'work_country', 'office_city', 'employment_type', 'reporting_manager_id', 'secondary_manager_id', 'reporting_effective_date',
         'office_site', 'work_arrangement', 'work_phone', 'profile_deadline_days', 'status', 'user_id', 'photo_path', 'first_name', 'last_name',
     ];
 
     protected function casts(): array
     {
-        return ['join_date' => 'date'];
+        return ['join_date' => 'date', 'reporting_effective_date' => 'date'];
     }
 
     protected static function booted(): void
@@ -75,6 +75,11 @@ class Employee extends Model
     public function grade(): BelongsTo
     {
         return $this->belongsTo(Grade::class);
+    }
+
+    public function secondaryManager(): BelongsTo
+    {
+        return $this->belongsTo(Employee::class, 'secondary_manager_id');
     }
 
     public function manager(): BelongsTo
@@ -117,6 +122,15 @@ class Employee extends Model
     }
 
     /** @return array<string, bool> step label => done */
+    /**
+     * HR documents are handed out by HR, not to HR. Anyone who can assign documents (HR admin, Super Admin)
+     * does not get them, accept them, or see the HR documents tab.
+     */
+    public function receivesHrDocuments(): bool
+    {
+        return ! ($this->user_id && $this->user && $this->user->can('assign.create'));
+    }
+
     public function onboardingSteps(): array
     {
         $profile = $this->profile;
@@ -130,9 +144,10 @@ class Employee extends Model
             'Submit profile' => (bool) $profile?->submitted_at,
             // Done when every assigned HR document is accepted (nothing assigned counts as done); documents
             // still waiting for the profile check count as not done yet.
-            'Accept HR documents' => ! $this->documents()->whereNull('accepted_at')->exists()
-                && ! $this->hasMany(EmployeeDocument::class)->where('status', 'scheduled')->exists(),
-        ];
+        ] + ($this->receivesHrDocuments() ? ['Accept HR documents' => ! $this->documents()->whereNull('accepted_at')->exists()
+                && ! $this->hasMany(EmployeeDocument::class)->where('status', 'scheduled')->exists()] : []) + ($this->changeRequests()->whereIn('follow_up', ProfileChangeRequest::UNRESOLVED)->exists()
+            // A rejected change keeps the profile below 100% until it is fixed, kept or decided on second review.
+            ? ['Fix rejected profile changes' => false] : []);
     }
 
     public function onboardingPercent(): int

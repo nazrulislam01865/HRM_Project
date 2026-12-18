@@ -1,26 +1,52 @@
 <?php
 
+use App\Livewire\AccessApprovals;
 use App\Livewire\AccountSecurity;
+use App\Livewire\ApprovalDelegations;
+use App\Livewire\AuditLogView;
 use App\Livewire\CompanySetup;
+use App\Livewire\Dashboard;
+use App\Livewire\DepartmentSetup;
+use App\Livewire\DocumentAssign;
+use App\Livewire\DocumentLibrary;
+use App\Livewire\DocumentRequirements;
+use App\Livewire\DocumentRespond;
+use App\Livewire\DocumentReview;
+use App\Livewire\DocumentSetup;
+use App\Livewire\DocumentTemplateBuilder;
+use App\Livewire\DocumentTracking;
+use App\Livewire\DocumentTypes;
+use App\Livewire\EmployeeDirectory;
+use App\Livewire\EmployeeForm;
+use App\Livewire\Grades;
+use App\Livewire\Imports;
+use App\Livewire\Login;
+use App\Livewire\MasterData;
 use App\Livewire\MyApprovals;
+use App\Livewire\MyProfile;
+use App\Livewire\Notifications;
 use App\Livewire\OnboardingChecklist;
 use App\Livewire\ProfileChangeReview;
 use App\Livewire\ProfileEdit;
 use App\Livewire\ProfileView;
-use App\Livewire\DocumentLibrary;
-use App\Livewire\MyProfile;
+use App\Livewire\ReportingLines;
+use App\Livewire\Reports;
+use App\Livewire\RoleAssignment;
+use App\Livewire\RoleManager;
+use App\Livewire\RolePermissions;
+use App\Livewire\SentEmails;
+use App\Livewire\SlaPolicies;
+use App\Livewire\UserManager;
 use App\Models\Employee;
 use App\Models\EmployeeDocument;
-use Illuminate\Support\Facades\Storage;
-use App\Livewire\Notifications;
-use App\Livewire\Dashboard;
-use App\Livewire\EmployeeDirectory;
-use App\Livewire\EmployeeForm;
-use App\Livewire\Login;
-use App\Livewire\MasterData;
-use App\Livewire\RoleManager;
+use App\Models\EmployeeProfile;
+use App\Models\HrDocument;
+use App\Services\DocumentService;
+use App\Support\BackLink;
+use App\Support\NotificationLink;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Storage;
 
 // Per-company colours as a real stylesheet, so pages carry no inline CSS.
 Route::get('/theme.css', function () {
@@ -43,7 +69,7 @@ Route::post('/logout', function () {
 
 Route::middleware('auth')->group(function () {
     Route::livewire('/', Dashboard::class)->name('dashboard');
-    Route::livewire('/approvals', MyApprovals::class)->name('approvals')->middleware('can:profile_changes.approve');
+    Route::livewire('/approvals', MyApprovals::class)->name('approvals');
     Route::livewire('/notifications', Notifications::class)->name('notifications');
     // Review opens what the notification is about and only then counts it as read.
     Route::get('/notifications/{id}/open', function (string $id) {
@@ -52,16 +78,22 @@ Route::middleware('auth')->group(function () {
         $url = ($data['subject_type'] ?? null) === 'document' && ($doc = EmployeeDocument::find($data['subject_id'] ?? 0))
             ? route('my-documents.review', $doc)
             : ($data['action_url'] ?? route('notifications'));
+        // Never send someone to a page they may not open.
+        if (! NotificationLink::allows(auth()->user(), $url)) {
+            $notification->markAsRead();
+
+            return redirect()->route('notifications');
+        }
         // Things that need an action (sign, approve, answer) stay unread until that is done (NotificationSync).
         if (! in_array($data['subject_type'] ?? null, ['document', 'profile_change'], true) && ! ($data['declined'] ?? false)) {
             $notification->markAsRead();
         }
 
-        return redirect(\App\Support\BackLink::tag($url, 'notifications'));
+        return redirect(BackLink::tag($url, 'notifications'));
     })->name('notifications.open');
     Route::livewire('/account', AccountSecurity::class)->name('account');
     Route::livewire('/my-profile', MyProfile::class)->name('my-profile');
-    Route::livewire('/my-documents/{employeeDocument}', \App\Livewire\DocumentReview::class)->name('my-documents.review')->whereNumber('employeeDocument');
+    Route::livewire('/my-documents/{employeeDocument}', DocumentReview::class)->name('my-documents.review')->whereNumber('employeeDocument');
     Route::get('/employee-documents/{employeeDocument}/signature', function (EmployeeDocument $employeeDocument) {
         abort_unless(auth()->user()->can('view', $employeeDocument->employee) || auth()->user()->can('tracking.view'), 403);
         abort_unless($employeeDocument->signature_path && Storage::disk('local')->exists($employeeDocument->signature_path), 404);
@@ -69,11 +101,11 @@ Route::middleware('auth')->group(function () {
         return Storage::disk('local')->response($employeeDocument->signature_path);
     })->name('employee-documents.signature')->whereNumber('employeeDocument');
     Route::livewire('/documents', DocumentLibrary::class)->name('documents')->middleware('can:templates.view');
-    Route::livewire('/documents/templates/create', \App\Livewire\DocumentTemplateBuilder::class)->name('documents.create')->middleware('can:templates.create');
-    Route::livewire('/documents/templates/{hrDocument}/edit', \App\Livewire\DocumentTemplateBuilder::class)->name('documents.edit')->whereNumber('hrDocument')->middleware('can:templates.update');
-    Route::livewire('/documents/assign', \App\Livewire\DocumentAssign::class)->name('documents.assign')->middleware('can:assign.create');
-    Route::livewire('/documents/tracking', \App\Livewire\DocumentTracking::class)->name('documents.tracking')->middleware('can:tracking.view');
-    Route::livewire('/documents/assignments/{employeeDocument}/respond', \App\Livewire\DocumentRespond::class)->name('documents.respond')->whereNumber('employeeDocument')->middleware('can:tracking.update');
+    Route::livewire('/documents/templates/create', DocumentTemplateBuilder::class)->name('documents.create')->middleware('can:templates.create');
+    Route::livewire('/documents/templates/{hrDocument}/edit', DocumentTemplateBuilder::class)->name('documents.edit')->whereNumber('hrDocument')->middleware('can:templates.update');
+    Route::livewire('/documents/assign', DocumentAssign::class)->name('documents.assign')->middleware('can:assign.create');
+    Route::livewire('/documents/tracking', DocumentTracking::class)->name('documents.tracking')->middleware('can:tracking.view');
+    Route::livewire('/documents/assignments/{employeeDocument}/respond', DocumentRespond::class)->name('documents.respond')->whereNumber('employeeDocument')->middleware('can:tracking.update');
     Route::get('/employee-documents/{employeeDocument}/file', function (EmployeeDocument $employeeDocument) {
         abort_unless(auth()->user()->can('view', $employeeDocument->employee), 403);
         // Drafts, waiting and revoked documents were never sent: only HR may open them.
@@ -86,14 +118,14 @@ Route::middleware('auth')->group(function () {
         abort_unless(auth()->user()->can('view', $employeeDocument->employee) || auth()->user()->can('tracking.view'), 403);
         // Drafts, waiting and revoked documents were never sent: only HR may open them.
         abort_unless($employeeDocument->status === 'sent' || auth()->user()->can('tracking.view'), 404);
-        [$bytes, $name] = app(\App\Services\DocumentService::class)->fileFor($employeeDocument, $employeeDocument->employee);
+        [$bytes, $name] = app(DocumentService::class)->fileFor($employeeDocument, $employeeDocument->employee);
 
         return response($bytes, 200, [
             'Content-Type' => str_ends_with(strtolower($name), '.pdf') ? 'application/pdf' : 'application/octet-stream',
             'Content-Disposition' => (request()->boolean('inline') ? 'inline' : 'attachment').'; filename="'.addslashes($name).'"',
         ]);
     })->name('employee-documents.download')->whereNumber('employeeDocument');
-    Route::get('/documents/{hrDocument}/file', function (\App\Models\HrDocument $hrDocument) {
+    Route::get('/documents/{hrDocument}/file', function (HrDocument $hrDocument) {
         abort_unless($hrDocument->file_path && Storage::disk('local')->exists($hrDocument->file_path), 404);
 
         return Storage::disk('local')->response($hrDocument->file_path, $hrDocument->file_name);
@@ -116,7 +148,7 @@ Route::middleware('auth')->group(function () {
         $known = $employee->profile?->files() ?? [];
         foreach ($employee->changeRequests()->get() as $request) {
             foreach ($request->changes as $change) {
-                $known += \App\Models\EmployeeProfile::filesIn($change['payload'] ?? null);
+                $known += EmployeeProfile::filesIn($change['payload'] ?? null);
             }
         }
         abort_unless(isset($known[$path]) && Storage::disk('local')->exists($path), 404);
@@ -135,16 +167,23 @@ Route::middleware('auth')->group(function () {
     Route::livewire('/employees/{employee}/work-details', EmployeeForm::class)->name('employees.work')->whereNumber('employee')->middleware('can:work_details.update');
     Route::livewire('/employees/{employee}', ProfileView::class)->name('employees.show')->whereNumber('employee');
     Route::livewire('/master-data', MasterData::class)->name('master-data')->middleware('can:org_structure.view');
-    Route::livewire('/grades', \App\Livewire\Grades::class)->name('grades')->middleware('can:grades.view');
-    Route::livewire('/document-types', \App\Livewire\DocumentTypes::class)->name('document-types')->middleware('can:document_types.view');
-    Route::livewire('/document-setup', \App\Livewire\DocumentSetup::class)->name('document-setup')->middleware('can:document_setup.view');
-    Route::livewire('/document-requirements', \App\Livewire\DocumentRequirements::class)->name('document-requirements')->middleware('can:document_requirements.view');
-    Route::livewire('/role-assignments', \App\Livewire\RoleAssignment::class)->name('role-assignments')->middleware('can:role_assignments.view');
+    Route::livewire('/grades', Grades::class)->name('grades')->middleware('can:grades.view');
+    Route::livewire('/document-types', DocumentTypes::class)->name('document-types')->middleware('can:document_types.view');
+    Route::livewire('/document-setup', DocumentSetup::class)->name('document-setup')->middleware('can:document_setup.view');
+    Route::livewire('/document-requirements', DocumentRequirements::class)->name('document-requirements')->middleware('can:document_requirements.view');
+    Route::livewire('/role-assignments', RoleAssignment::class)->name('role-assignments')->middleware('can:role_assignments.view');
+    Route::livewire('/reporting-lines', ReportingLines::class)->name('reporting-lines')->middleware('can:reporting_lines.view');
+    Route::livewire('/departments', DepartmentSetup::class)->name('departments')->middleware('can:org_structure.view');
+    Route::livewire('/delegations', ApprovalDelegations::class)->name('delegations')->middleware('can:delegations.view');
+    Route::livewire('/approval-rules', \App\Livewire\ApprovalRules::class)->name('approval-rules')->middleware('can:approval_rules.view');
+    Route::livewire('/sla-policies', SlaPolicies::class)->name('sla')->middleware('can:sla.view');
     Route::livewire('/company', CompanySetup::class)->name('company')->middleware('can:company.view');
     Route::livewire('/roles', RoleManager::class)->name('roles')->middleware('can:roles.view');
-    Route::livewire('/users', \App\Livewire\UserManager::class)->name('users')->middleware('can:users.view');
-    Route::livewire('/reports', \App\Livewire\Reports::class)->name('reports')->middleware('can:reports.view');
-    Route::livewire('/imports', \App\Livewire\Imports::class)->name('imports')->middleware('can:imports.create');
-    Route::livewire('/sent-emails', \App\Livewire\SentEmails::class)->name('sent-emails')->middleware('can:sent_emails.view');
-    Route::livewire('/audit-log', \App\Livewire\AuditLogView::class)->name('audit')->middleware('can:audit.view');
+    Route::livewire('/roles/{role}/permissions', RolePermissions::class)->name('roles.permissions')->whereNumber('role')->middleware('can:roles.view');
+    Route::livewire('/access-approvals', AccessApprovals::class)->name('access-approvals')->middleware('can:access.approve');
+    Route::livewire('/users', UserManager::class)->name('users')->middleware('can:users.view');
+    Route::livewire('/reports', Reports::class)->name('reports')->middleware('can:reports.view');
+    Route::livewire('/imports', Imports::class)->name('imports')->middleware('can:imports.create');
+    Route::livewire('/sent-emails', SentEmails::class)->name('sent-emails')->middleware('can:sent_emails.view');
+    Route::livewire('/audit-log', AuditLogView::class)->name('audit')->middleware('can:audit.view');
 });

@@ -21,7 +21,7 @@
                         <td class="td whitespace-nowrap">{{ $notification->created_at->format('j M Y') }}</td>
                         <td class="td"><span @class(['badge', 'bg-blue-100 text-blue-700' => ! $notification->read_at, 'bg-slate-100 text-slate-600' => $notification->read_at])>{{ $notification->read_at ? 'Read' : 'Unread' }}</span></td>
                         <td class="td">
-                            @if (($notification->data['action_url'] ?? null) || ($notification->data['subject_type'] ?? null))
+                            @if (($notification->data['subject_type'] ?? null) === 'document' || \App\Support\NotificationLink::allows(auth()->user(), $notification->data['action_url'] ?? null))
                                 {{-- Review opens the item; it only counts as read once it is actually handled. --}}
                                 <a href="{{ route('notifications.open', $notification->id) }}" @class(['btn-primary' => ! $notification->read_at, 'btn' => $notification->read_at])>{{ $notification->read_at ? 'Open' : 'Review' }}</a>
                             @elseif (! $notification->read_at)

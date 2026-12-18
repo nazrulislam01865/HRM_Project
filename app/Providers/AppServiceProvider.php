@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Models\SentEmail;
 use App\Models\User;
+use App\Support\Access;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
@@ -32,9 +33,11 @@ class AppServiceProvider extends ServiceProvider
             ]);
         });
 
-        foreach (\App\Support\Access::keys() as $permission) {
+        foreach (Access::keys() as $permission) {
             Gate::define($permission, fn (User $user) => $user->hasPermission($permission));
         }
+        // Role requests and role changes are decided by a Super Admin only.
+        Gate::define('access.approve', fn (User $user) => $user->isSuperAdmin());
 
         // Livewire actions marked #[RequiresPermission(...)] are refused unless the user holds one of the keys,
         // so a role that may only view a page cannot post its buttons' actions either.

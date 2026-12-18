@@ -79,7 +79,7 @@
                     <label class="label" for="ra-manager">Direct Line Manager (Employee)</label>
                     <select id="ra-manager" wire:model.live="managerId" class="input">
                         <option value="">No line manager</option>
-                        @foreach ($employees->where('id', '!=', $employeeId) as $m)
+                        @foreach ($employees->where('id', '!=', $employeeId)->where('department_id', $departmentId) as $m)
                             <option value="{{ $m->id }}">{{ $m->display_name }} ({{ $m->employee_code }}){{ $m->position ? ' | '.$m->position->name : '' }}</option>
                         @endforeach
                     </select>

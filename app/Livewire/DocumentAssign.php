@@ -6,6 +6,7 @@ use App\Models\Employee;
 use App\Models\EmployeeDocument;
 use App\Models\HrDocument;
 use App\Services\DocumentService;
+use App\Support\RequiresPermission;
 use App\Support\SafeHtml;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -110,6 +111,11 @@ class DocumentAssign extends Component
     public function addEmployee(int $id): void
     {
         $employee = Employee::findOrFail($id);
+        if (! $employee->receivesHrDocuments()) {
+            $this->addError('employeeSearch', $employee->display_name.' is an HR admin. HR documents are assigned to other people, not to HR.');
+
+            return;
+        }
         if (! in_array($employee->id, $this->employeeIds, true)) {
             $this->employeeIds[] = $employee->id;
         }
@@ -230,7 +236,7 @@ class DocumentAssign extends Component
             $overrides = $this->overrides();
             $errors = [];
             $this->holding = [];
-            foreach (Employee::whereIn('id', $this->employeeIds)->get() as $employee) {
+            foreach (Employee::whereIn('id', $this->employeeIds)->get()->filter->receivesHrDocuments() as $employee) {
                 $effective = $overrides + $service->defaults($employee, array_keys($this->values));
                 // Details only the employee gives (profile not submitted yet): their copy waits for them.
                 $waiting = $template?->source === 'text' ? $service->waitingKeys($employee, $effective) : [];
@@ -254,13 +260,13 @@ class DocumentAssign extends Component
         return $template;
     }
 
-    #[\App\Support\RequiresPermission('assign.create')]
+    #[RequiresPermission('assign.create')]
     public function saveDraft()
     {
         return $this->store('draft');
     }
 
-    #[\App\Support\RequiresPermission('assign.create')]
+    #[RequiresPermission('assign.create')]
     public function send()
     {
         return $this->store('sent');
@@ -283,7 +289,7 @@ class DocumentAssign extends Component
         $overrides = $this->overrides();
 
         $created = $mailed = $skipped = $held = 0;
-        foreach (Employee::with('user')->whereIn('id', $this->employeeIds)->get() as $employee) {
+        foreach (Employee::with('user')->whereIn('id', $this->employeeIds)->get()->filter->receivesHrDocuments() as $employee) {
             if ($status === 'sent' && isset($this->holding[$employee->id])) {
                 $service->hold($template, $employee, $overrides, $text, $options) ? $held++ : $skipped++;
 
@@ -312,7 +318,7 @@ class DocumentAssign extends Component
     }
 
     /** Leave this one as a draft and go on to the next document to review. */
-    #[\App\Support\RequiresPermission('assign.create')]
+    #[RequiresPermission('assign.create')]
     public function skip()
     {
         session()->flash('status', 'Kept as a draft. You can send it later from Tracking > Drafts.');
@@ -361,12 +367,12 @@ class DocumentAssign extends Component
             return collect();
         }
 
-        return Employee::with(['position', 'department'])
+        return Employee::with(['position', 'department', 'user'])
             ->whereNotIn('id', $this->employeeIds)
             ->where(fn ($q) => $q->whereRaw('lower(display_name) like ?', ["%{$term}%"])
                 ->orWhereRaw('lower(employee_code) like ?', ["%{$term}%"])
                 ->orWhereRaw('lower(work_email) like ?', ["%{$term}%"]))
-            ->orderBy('display_name')->limit($term === '' ? 200 : 20)->get();
+            ->orderBy('display_name')->limit($term === '' ? 200 : 20)->get()->filter->receivesHrDocuments()->values();
     }
 
     public function render()

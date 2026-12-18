@@ -30,7 +30,7 @@
     @if ($employees !== null || $awaitingReview !== null || $unsigned !== null)
         <div class="mb-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             @if ($teamSize > 0 && $employees !== null)
-                <a href="{{ route('employees', ['team' => 1]) }}" wire:navigate class="card block hover:border-brand"><p class="text-sm text-slate-500">My team</p><p class="text-3xl font-bold">{{ $teamSize }}</p></a>
+                <a href="{{ route('employees', ['circle' => 'team']) }}" wire:navigate class="card block hover:border-brand"><p class="text-sm text-slate-500">My team</p><p class="text-3xl font-bold">{{ $teamSize }}</p></a>
             @elseif ($employees !== null)
                 <a href="{{ route('employees') }}" wire:navigate class="card block hover:border-brand"><p class="text-sm text-slate-500">Employees</p><p class="text-3xl font-bold">{{ $employees }}</p></a>
             @endif
@@ -61,6 +61,7 @@
                 @endif
             </section>
 
+            @if ($receivesDocs)
             <section class="card">
                 <h2 class="mb-3 font-semibold">Documents waiting for you</h2>
                 @forelse ($pendingDocs as $doc)
@@ -73,6 +74,7 @@
                 @endforelse
                 <p class="mt-3 text-xs"><a href="{{ route('employees.show', ['employee' => $me, 'tab' => 'hrdocs']) }}" wire:navigate class="text-brand underline">All my HR documents</a></p>
             </section>
+            @endif
 
             <section class="card">
                 <h2 class="mb-3 font-semibold">Recent updates</h2>

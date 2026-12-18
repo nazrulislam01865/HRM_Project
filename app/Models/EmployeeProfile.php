@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Models\Concerns\BelongsToCompany;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\Storage;
 
 class EmployeeProfile extends Model
 {
@@ -80,14 +81,14 @@ class EmployeeProfile extends Model
         $keep = array_keys($this->files());
         $pending = ProfileChangeRequest::withoutGlobalScopes()->where('employee_id', $this->employee_id)->where('status', 'pending')->get();
         foreach ($pending as $request) {
-            foreach ($request->changes as $change) {
+            foreach (($request->getAttribute('changes') ?? []) as $change) {
                 if (($change['decision'] ?? '') === 'pending') {
                     $keep = [...$keep, ...array_keys(self::filesIn($change['payload'] ?? null))];
                 }
             }
         }
         foreach (array_diff(array_unique($before), $keep) as $path) {
-            \Illuminate\Support\Facades\Storage::disk('local')->delete($path);
+            Storage::disk('local')->delete($path);
         }
     }
 

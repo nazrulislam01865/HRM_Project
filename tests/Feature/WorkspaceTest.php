@@ -20,11 +20,9 @@ test('workspace pages open for any signed-in user and the sidebar shows the Work
     test()->actingAs($user);
 
     foreach (['/', '/notifications', '/account'] as $url) {
-        test()->get($url)->assertOk()->assertSee('Workspace')->assertDontSee('My approvals')->assertDontSee('Employee directory');
+        test()->get($url)->assertOk()->assertSee('Workspace')->assertSee('My approvals')->assertDontSee('Employee directory');
     }
-    test()->get('/approvals')->assertForbidden();
-
-    test()->actingAs(makeUser($user->company, ['profile-changes.review']))->get('/approvals')->assertOk()->assertSee('My approvals');
+    test()->get('/approvals')->assertOk()->assertSee('My approvals');
 });
 
 test('notifications can be filtered, marked read, and belong to the user only', function () {

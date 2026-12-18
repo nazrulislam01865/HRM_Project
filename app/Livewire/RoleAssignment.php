@@ -8,6 +8,7 @@ use App\Models\Employee;
 use App\Models\EmployeeAssignment;
 use App\Models\Grade;
 use App\Models\Position;
+use App\Support\RequiresPermission;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Livewire\Component;
@@ -69,6 +70,9 @@ class RoleAssignment extends Component
             $this->positionId = null;
             $this->gradeId = null;
         }
+        if ($this->managerId && Employee::whereKey($this->managerId)->value('department_id') != $this->departmentId) {
+            $this->managerId = null;
+        }
     }
 
     /** The grade follows the position's default; it stays editable for increments. */
@@ -82,7 +86,7 @@ class RoleAssignment extends Component
         return $this->redirectRoute('employees', navigate: true);
     }
 
-    #[\App\Support\RequiresPermission('role_assignments.update')]
+    #[RequiresPermission('role_assignments.update')]
     public function save(): void
     {
         $companyId = auth()->user()->company_id;
@@ -95,7 +99,7 @@ class RoleAssignment extends Component
             'gradeId' => ['required', Rule::exists('grades', 'id')->where('company_id', $companyId)],
             'managerId' => [
                 'nullable',
-                Rule::exists('employees', 'id')->where('company_id', $companyId),
+                Rule::exists('employees', 'id')->where('company_id', $companyId)->where('department_id', $this->departmentId),
                 Rule::notIn([$this->employeeId]),
                 function ($attribute, $value, $fail) {
                     // The manager must not already report (directly or further down) to this employee.
@@ -116,7 +120,7 @@ class RoleAssignment extends Component
             'remarks' => ['nullable', 'string', 'max:1000'],
         ], [
             'positionId.exists' => 'Choose a position that belongs to the selected department.',
-            'managerId.not_in' => 'An employee cannot report to themselves.',
+            'managerId.not_in' => 'An employee cannot report to themselves.', 'managerId.exists' => 'The line manager must be in the same department.',
         ], [
             'employeeId' => 'employee', 'departmentId' => 'department', 'positionId' => 'position',
             'gradeId' => 'grade', 'managerId' => 'line manager', 'effectiveDate' => 'effective date',

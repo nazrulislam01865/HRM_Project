@@ -1,7 +1,12 @@
 <?php
 
+use App\Models\EmployeeDocument;
+use App\Services\AccessApprovals;
+use App\Services\DocumentService;
+use App\Services\SlaEngine;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -9,8 +14,8 @@ Artisan::command('inspire', function () {
 
 // Daily: remind employees about documents due in 3 days (only where HR ticked "send reminder").
 Artisan::command('documents:remind', function () {
-    $service = app(\App\Services\DocumentService::class);
-    $due = \App\Models\EmployeeDocument::withoutGlobalScopes()->with('employee')
+    $service = app(DocumentService::class);
+    $due = EmployeeDocument::withoutGlobalScopes()->with('employee')
         ->where('status', 'sent')->whereNull('accepted_at')->where('remind_before_due', true)
         ->whereDate('due_at', now()->addDays(3)->toDateString())
         ->where(fn ($q) => $q->whereNull('reminded_at')->orWhere('reminded_at', '<', now()->startOfDay()))
@@ -21,4 +26,20 @@ Artisan::command('documents:remind', function () {
     $this->info("Sent {$due->count()} reminder(s).");
 })->purpose('Remind employees about HR documents due in 3 days');
 
-\Illuminate\Support\Facades\Schedule::command('documents:remind')->dailyAt('08:00');
+Schedule::command('documents:remind')->dailyAt('08:00');
+
+// Daily: end temporary roles after their last day; warn the holder and the requester 7 days and 1 day before.
+Artisan::command('access:sweep', function () {
+    [$ended, $warned] = app(AccessApprovals::class)->sweep();
+    $this->info("Ended $ended temporary role(s), sent $warned warning(s).");
+})->purpose('End expired temporary roles and warn before they end');
+
+Schedule::command('access:sweep')->dailyAt('00:15');
+
+// Every 15 minutes: remind approvers of waiting items and escalate the ones past their SLA.
+Artisan::command('approvals:sla', function () {
+    [$reminders, $escalations] = app(SlaEngine::class)->run();
+    $this->info("Sent $reminders reminder(s), made $escalations escalation(s).");
+})->purpose('Remind and escalate approvals that are past their SLA');
+
+Schedule::command('approvals:sla')->everyFifteenMinutes();

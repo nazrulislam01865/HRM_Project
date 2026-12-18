@@ -138,12 +138,13 @@
 
             <div>
                 <label class="label">Reporting manager</label>
-                <select wire:model="reportingManagerId" class="input">
-                    <option value="">None</option>
+                <select wire:model="reportingManagerId" class="input" @disabled(! $departmentId) aria-describedby="rm-hint">
+                    <option value="">{{ $departmentId ? 'None' : 'Choose a department first' }}</option>
                     @foreach ($managers as $manager)
                         <option value="{{ $manager->id }}">{{ $manager->display_name }} ({{ $manager->employee_code }})</option>
                     @endforeach
                 </select>
+                <p id="rm-hint" class="mt-1 text-xs text-slate-500">Only people in the same department are listed.</p>
                 @error('reportingManagerId') <p class="error">{{ $message }}</p> @enderror
             </div>
             <div>

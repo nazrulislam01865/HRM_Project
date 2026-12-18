@@ -5,6 +5,8 @@ namespace App\Livewire;
 use App\Models\AuditLog;
 use App\Models\Department;
 use App\Models\Employee;
+use App\Support\Access;
+use App\Support\RequiresPermission;
 use Illuminate\Database\Eloquent\Builder;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -36,9 +38,9 @@ class EmployeeDirectory extends Component
     #[Url(except: 'all')]
     public string $chip = 'all';
 
-    /** Only the people who report to the signed-in user (their team as Line Manager). */
-    #[Url(except: false)]
-    public bool $team = false;
+    /** Whose people are listed: '' everyone, 'team' my team, 'department' my department. See Access::circle(). */
+    #[Url(except: '')]
+    public string $circle = '';
 
     /** newest | oldest | name | name_desc | code — newest added first unless HR picks another order. */
     #[Url(except: 'newest')]
@@ -58,7 +60,7 @@ class EmployeeDirectory extends Component
 
     public function setLayout(string $layout): void
     {
-        $this->layout = $layout === 'grid' ? 'grid' : 'list';
+        $this->layout = in_array($layout, ['grid', 'org'], true) ? $layout : 'list';
     }
 
     public function setChip(string $chip): void
@@ -69,13 +71,13 @@ class EmployeeDirectory extends Component
 
     public function clearFilters(): void
     {
-        $this->reset('search', 'country', 'departmentId', 'status', 'office', 'arrangement', 'chip', 'team');
+        $this->reset('search', 'country', 'departmentId', 'status', 'office', 'arrangement', 'chip', 'circle');
         $this->resetPage();
     }
 
-    public function toggleTeam(): void
+    public function setCircle(string $circle): void
     {
-        $this->team = ! $this->team;
+        $this->circle = in_array($circle, ['team', 'department'], true) ? $circle : '';
         $this->resetPage();
     }
 
@@ -89,7 +91,7 @@ class EmployeeDirectory extends Component
     private function filtered(): Builder
     {
         return Employee::query()
-            ->when($this->team, fn ($q) => $q->where('reporting_manager_id', $this->myEmployeeId() ?: -1))
+            ->when(in_array($this->circle, ['team', 'department'], true), fn ($q) => $q->whereIn('employees.id', Access::circle(auth()->user(), $this->circle)->select('employees.id')))
             ->when($this->search, function ($q) {
                 $term = '%'.str_replace(['%', '_'], ['\%', '\_'], $this->search).'%';
                 $q->where(fn ($w) => $w->where('display_name', 'ilike', $term)
@@ -117,7 +119,7 @@ class EmployeeDirectory extends Component
         };
     }
 
-    #[\App\Support\RequiresPermission('directory.export')]
+    #[RequiresPermission('directory.export')]
     public function export()
     {
         $rows = $this->sorted($this->applyChip($this->filtered(), $this->chip))->with(['department', 'position'])->get();
@@ -162,6 +164,15 @@ class EmployeeDirectory extends Component
             ->with(['department', 'position'])
             ->paginate(in_array($this->perPage, [10, 20, 50]) ? $this->perPage : 10);
 
+        // By-department view: department, then position, then people (no paging; capped for very large companies).
+        $groups = $this->layout === 'org'
+            ? $this->applyChip($this->filtered(), $this->chip)->with(['department', 'position'])->orderBy('display_name')->limit(1000)->get()
+                ->groupBy(fn ($e) => $e->department?->name ?? 'No department')->sortKeys()
+                ->map(fn ($people) => $people->groupBy(fn ($e) => $e->position?->name ?? 'No position')->sortKeys())
+            : collect();
+        $user = auth()->user();
+        $heads = Department::whereNotNull('head_id')->pluck('head_id', 'name');
+
         $chipCounts = [];
         foreach (array_keys(self::CHIPS) as $key) {
             $chipCounts[$key] = $this->applyChip($this->filtered(), $key)->count();
@@ -184,7 +195,10 @@ class EmployeeDirectory extends Component
             'offices' => Employee::whereNotNull('office_city')->distinct()->orderBy('office_city')->pluck('office_city'),
             'chips' => self::CHIPS,
             'chipCounts' => $chipCounts,
-            'teamCount' => ($me = $this->myEmployeeId()) ? Employee::where('reporting_manager_id', $me)->count() : 0,
+            'circleCounts' => ['' => $total, 'team' => Access::circle($user, 'team')->count(), 'department' => Access::circle($user, 'department')->count()],
+            'leads' => Access::leads($user),
+            'groups' => $groups,
+            'heads' => $heads,
         ]);
     }
 }

@@ -2,8 +2,10 @@
 
 namespace App\Support;
 
+use App\Models\Department;
 use App\Models\Employee;
 use App\Models\User;
+use App\Models\UserRole;
 use Illuminate\Database\Eloquent\Builder;
 
 /** Reads the access tree in config/access.php. */
@@ -26,6 +28,29 @@ class Access
     {
         return collect(self::branches())->flatMap(fn ($b, $key) => array_map(fn ($a) => "$key.$a", $b['actions']))->values()->all();
     }
+
+    /** The widest of several scopes (own < team < department < all). */
+    public static function widest(array $scopes): string
+    {
+        $order = array_keys(config('access.scopes'));
+        $best = null;
+        foreach ($scopes as $scope) {
+            $i = array_search($scope, $order, true);
+            if ($i !== false && ($best === null || $i > $best)) {
+                $best = $i;
+            }
+        }
+
+        return $best === null ? 'own' : $order[$best];
+    }
+
+    public static function isSensitive(string $key): bool
+    {
+        return array_key_exists($key, config('access.sensitive'));
+    }
+
+    /** The CRUD columns of the permission matrix; every other action of a branch is a special action. */
+    public const CRUD = ['create', 'view', 'update', 'delete'];
 
     public static function isProtected(string $key): bool
     {
@@ -105,10 +130,76 @@ class Access
         }
 
         return match ($scope) {
-            'team' => $query->where(fn ($q) => $q->where('reporting_manager_id', $me->id)->orWhere('id', $me->id)),
-            'department' => $me->department_id ? $query->where('department_id', $me->department_id) : $query->where('id', $me->id),
+            'team' => $query->where(fn ($q) => $q->where('reporting_manager_id', $me->id)->orWhere('id', $me->id)->orWhereIn('department_id', self::departmentIds($user) ?: [0])),
+            'department' => $query->where(fn ($q) => $q->where('id', $me->id)->orWhereIn('department_id', array_values(array_filter([$me->department_id, ...self::departmentIds($user)])) ?: [0])),
             default => $query->where('id', $me->id),
         };
+    }
+
+    /**
+     * Departments $user looks after beyond their own: ones they head (or back up), and ones chosen when a role was
+     * given to them. Their team is their direct reports plus everyone in these departments.
+     *
+     * @return array<int, int>
+     */
+    public static function departmentIds(User $user): array
+    {
+        $employee = Employee::where('user_id', $user->id)->first(['id', 'department_id']);
+        $me = $employee?->id;
+        // A manager (a role that sees its team) leads their own department as well.
+        $own = $employee?->department_id && $user->hasPermission('employee_profiles.view') && in_array($user->scopeFor('employee_profiles'), ['team', 'department'], true)
+            ? [$employee->department_id] : [];
+        $led = $me ? Department::withoutGlobalScopes()->where('company_id', $user->company_id)->where(fn ($q) => $q->where('head_id', $me)->orWhere('backup_head_id', $me))->pluck('id')->all() : [];
+        $given = UserRole::withoutGlobalScopes()->where('user_id', $user->id)->whereNotNull('department_id')
+            ->where(fn ($q) => $q->inEffect()->orWhere(fn ($m) => $m->where('kind', 'main')->where('status', 'applied')->where('role_id', $user->role_id)))
+            ->pluck('department_id')->all();
+
+        return array_values(array_unique([...$own, ...$led, ...$given]));
+    }
+
+    /** The people $user leads: direct reports and everyone in the departments they look after (never themself). */
+    public static function teamQuery(User $user): Builder
+    {
+        $me = Employee::where('user_id', $user->id)->first();
+        $departments = self::departmentIds($user);
+        if (! $me && ! $departments) {
+            return Employee::query()->whereRaw('1 = 0');
+        }
+
+        return Employee::query()->when($me, fn ($q) => $q->where('id', '!=', $me->id))
+            ->where(fn ($q) => $q->when($me, fn ($w) => $w->where('reporting_manager_id', $me->id))->orWhereIn('department_id', $departments ?: [0]));
+    }
+
+    /**
+     * Who counts as "my team" or "my department" in the directory. This only groups people for browsing;
+     * what each person may open is still decided by limit() and the role's scope.
+     *  - team: the people they lead, plus colleagues in the same position in the same department
+     *    (all QA Engineers in Engineering).
+     *  - department: everyone in their own department and in departments they look after.
+     */
+    public static function circle(User $user, string $circle): Builder
+    {
+        $me = Employee::where('user_id', $user->id)->first();
+        if ($circle === 'department') {
+            $departments = array_values(array_unique(array_filter([$me?->department_id, ...self::departmentIds($user)])));
+
+            return Employee::query()->whereIn('department_id', $departments ?: [0]);
+        }
+        $led = self::teamQuery($user)->select('employees.id');
+        if (! $me?->position_id) {
+            return Employee::query()->whereIn('employees.id', $led);
+        }
+
+        // The people they lead, plus everyone doing the same job in the same department.
+        return Employee::query()->where('employees.id', '!=', $me->id)->where(fn ($q) => $q
+            ->whereIn('employees.id', $led)
+            ->orWhere(fn ($peers) => $peers->where('department_id', $me->department_id)->where('position_id', $me->position_id)));
+    }
+
+    /** Does $user lead anyone (direct reports or a department)? */
+    public static function leads(User $user): bool
+    {
+        return self::teamQuery($user)->exists();
     }
 
     /** Is this employee inside $user's reach on a scoped branch? */

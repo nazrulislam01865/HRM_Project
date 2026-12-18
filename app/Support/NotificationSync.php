@@ -4,7 +4,9 @@ namespace App\Support;
 
 use App\Models\EmployeeDocument;
 use App\Models\ProfileChangeRequest;
+use App\Models\RoleChange;
 use App\Models\User;
+use App\Models\UserRole;
 
 /**
  * Keeps the notifications list honest: an "action needed" notification (one with a
@@ -28,6 +30,8 @@ class NotificationSync
                 // HR is told an employee asked for clarification: done once HR reopened, revoked or it was signed.
                 'document_response' => ! EmployeeDocument::withoutGlobalScopes()->whereKey($id)->whereNotNull('declined_at')->whereNull('accepted_at')->where('status', 'sent')->exists() && ($notification->data['declined'] ?? false),
                 'profile_change' => ProfileChangeRequest::withoutGlobalScopes()->whereKey($id)->where('status', '!=', 'pending')->exists(),
+                'role_request' => UserRole::withoutGlobalScopes()->whereKey($id)->where('status', '!=', 'pending')->exists(),
+                'role_change' => RoleChange::withoutGlobalScopes()->whereKey($id)->where('status', '!=', 'pending')->exists(),
                 default => false,
             };
 

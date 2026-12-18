@@ -12,13 +12,13 @@ class Department extends Model
 {
     use BelongsToCompany, GeneratesCode;
 
-    protected $fillable = ['company_id', 'parent_id', 'code', 'name', 'description', 'is_active'];
+    protected $fillable = ['company_id', 'parent_id', 'code', 'name', 'description', 'location', 'head_id', 'backup_head_id', 'sync_approvals', 'is_active'];
 
     protected string $codePrefix = 'DEP';
 
     protected function casts(): array
     {
-        return ['is_active' => 'boolean'];
+        return ['is_active' => 'boolean', 'sync_approvals' => 'boolean'];
     }
 
     public function positions(): HasMany
@@ -29,6 +29,16 @@ class Department extends Model
     public function employees(): HasMany
     {
         return $this->hasMany(Employee::class);
+    }
+
+    public function head(): BelongsTo
+    {
+        return $this->belongsTo(Employee::class, 'head_id')->withoutGlobalScopes();
+    }
+
+    public function backupHead(): BelongsTo
+    {
+        return $this->belongsTo(Employee::class, 'backup_head_id')->withoutGlobalScopes();
     }
 
     public function parent(): BelongsTo

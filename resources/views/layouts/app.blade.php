@@ -26,7 +26,7 @@
         $navCollapsed = ($_COOKIE['nav_collapsed'] ?? '') === '1';
         $myEmployee = \App\Models\Employee::where('user_id', $user->id)->first();
         // People who report to this user: as Line Manager they get a "My team" item.
-        $teamSize = $myEmployee ? \App\Models\Employee::where('reporting_manager_id', $myEmployee->id)->count() : 0;
+        $teamSize = \App\Support\Access::circle($user, 'team')->count();
         $icons = [
             'home' => 'M2.25 12l8.954-8.955a1.126 1.126 0 011.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25',
             'users' => 'M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z',
@@ -36,7 +36,7 @@
         $groups = [
             ['label' => 'Workspace', 'icon' => 'home', 'items' => [
                 ['Role dashboard', 'dashboard', ''],
-                ['My approvals', 'approvals', 'profile_changes.approve'],
+                ['My approvals', 'approvals', ''],
                 ['Notifications', 'notifications', ''],
                 ['My profile', 'my-profile', ''],
                 ['Account and security', 'account', ''],
@@ -45,9 +45,9 @@
                 // Each item shows only when the role holds its key (config/access.php). 'self' items are anyone's own
                 // records, shown when the user has an employee record. 'params' fills the route, 'tab' the profile tab.
                 ['Edit my profile', 'employees.edit', 'self', 'params' => $myEmployee],
-                ['My HR documents', 'employees.show', 'self', 'params' => $myEmployee, 'tab' => 'hrdocs'],
+                ['My HR documents', 'employees.show', 'selfdocs', 'params' => $myEmployee, 'tab' => 'hrdocs'],
                 ['My change requests', 'employees.show', 'self', 'params' => $myEmployee, 'tab' => 'history'],
-                ['My team', 'employees', 'team', 'query' => ['team' => 1]],
+                ['My team', 'employees', 'team', 'query' => ['circle' => 'team']],
                 ['Employee directory', 'employees', 'directory.view', 'also' => ['employees.work']],
                 ['Add employee', 'employees.create', 'add_employee.create'],
                 ['Profile correction requests', 'profile-changes', 'profile_changes.view'],
@@ -62,20 +62,28 @@
             ]],
             ['label' => 'Master Data Setup', 'icon' => 'data', 'items' => [
                 ['Departments & positions', 'master-data', 'org_structure.view'],
+                ['Department heads (HOD)', 'departments', 'org_structure.view'],
                 ['Grades master', 'grades', 'grades.view'],
                 // A 4th value puts the item under a labelled section inside the group.
                 ['Role, grade & reporting', 'role-assignments', 'role_assignments.view', 'Onboarding & profile'],
+                ['Reporting lines', 'reporting-lines', 'reporting_lines.view', 'Onboarding & profile'],
                 ['Onboarding checklist', 'onboarding', 'onboarding.view', 'Onboarding & profile'],
                 ['Document setup', 'document-setup', 'document_setup.view', 'Document'],
                 ['Document requirements', 'document-requirements', 'document_requirements.view', 'Document'],
                 ['Category / Type', 'document-types', 'document_types.view', 'Document'],
             ]],
+            ['label' => 'Approval Workflows', 'icon' => 'shield', 'items' => [
+                ['Approver rules', 'approval-rules', 'approval_rules.view'],
+                ['Approval delegation', 'delegations', 'delegations.view'],
+                ['SLA & escalation', 'sla', 'sla.view'],
+            ]],
             ['label' => 'Reporting & Admin', 'icon' => 'shield', 'items' => [
                 ['Reports', 'reports', 'reports.view'],
                 ['Import preview and results', 'imports', 'imports.create'],
                 ['Company settings', 'company', 'company.view'],
-                ['Users', 'users', 'users.view'],
-                ['Roles & access', 'roles', 'roles.view'],
+                ['User role assignment', 'users', 'users.view'],
+                ['Role management', 'roles', 'roles.view', 'also' => ['roles.permissions']],
+                ['Access approvals', 'access-approvals', 'access.approve'],
                 ['Audit log', 'audit', 'audit.view'],
                 ['Sent emails', 'sent-emails', 'sent_emails.view'],
             ]],
@@ -115,7 +123,7 @@
                     // Edit my profile (the edit page) or My profile (everything else).
                     $ownTab = $ownProfile ? (request()->routeIs('employees.edit') ? 'edit' : (in_array(request('tab'), ['hrdocs', 'history'], true) ? request('tab') : 'view')) : null;
                     $isActive = fn ($i) => match (true) {
-                        ($i[2] ?? '') === 'self' => $ownTab !== null && $ownTab === ($i['tab'] ?? 'edit'),
+                        in_array($i[2] ?? '', ['self', 'selfdocs'], true) => $ownTab !== null && $ownTab === ($i['tab'] ?? 'edit'),
                         $i[1] === 'my-profile' => $ownTab === 'view' || request()->routeIs('my-profile'),
                         ($i[2] ?? '') === 'team' => request()->routeIs('employees') && request()->boolean('team'),
                         default => ! ($ownProfile && $i[1] === 'employees') && ! ($i[1] === 'employees' && request()->boolean('team')) && request()->routeIs(...$routesOf($i)),
@@ -129,6 +137,7 @@
                         $allowed = fn ($i) => match ($i[2]) {
                             '' => true,
                             'self' => $myEmployee !== null,
+                            'selfdocs' => $myEmployee !== null && $myEmployee->receivesHrDocuments(),
                             'team' => $teamSize > 0 && $user->can('directory.view'),
                             'any' => collect($i['children'] ?? [])->contains($childOk),
                             default => $user->can($i[2]),

@@ -4,7 +4,10 @@ namespace App\Livewire;
 
 use App\Models\AuditLog;
 use App\Models\Role;
+use App\Models\RoleChange;
 use App\Models\User;
+use App\Models\UserRole;
+use App\Services\AccessApprovals;
 use App\Support\Access;
 use App\Support\RequiresPermission;
 use Illuminate\Validation\Rule;
@@ -12,224 +15,174 @@ use Livewire\Attributes\Url;
 use Livewire\Component;
 
 /**
- * The role matrix: pick a role, tick what it may do on each menu (branch), and for
- * people-data branches choose how far it reaches. Rules:
- * - Super Admin is locked to everything.
- * - You only edit roles ranked below you, and only grant keys you hold yourself.
- * - Protected keys (deletes, sensitive data, access control) only a Super Admin grants.
+ * Role management: every role with its type, reach, inheritance, users and sensitive access, plus the
+ * Create role panel. Only a Super Admin creates, configures or deletes roles; others may look.
+ * Permissions themselves are set on the permission matrix (RolePermissions).
  */
 class RoleManager extends Component
 {
-    #[Url(as: 'role')]
-    public ?int $roleId = null;
+    #[Url(as: 'view', except: 'list')]
+    public string $mode = 'list';
 
-    #[Url(as: 'view', except: 'edit')]
-    public string $mode = 'edit';
+    #[Url(except: '')]
+    public string $search = '';
 
-    public bool $creating = false;
-
-    public string $preset = '';
+    public bool $panel = false;
 
     public string $name = '';
 
+    public string $code = '';
+
+    public string $description = '';
+
+    public ?int $parentId = null;
+
+    public string $defaultScope = 'all';
+
     public int $rank = 30;
 
-    /** @var array<int, string> */
-    public array $permissions = [];
+    /** @var array<int, string> sensitive keys switched on */
+    public array $sensitive = [];
 
-    /** @var array<string, string> branch => scope */
-    public array $scopes = [];
+    public bool $protectDelete = false;
 
-    public function mount(): void
-    {
-        $this->load($this->roleId ? Role::find($this->roleId) : null);
-    }
-
-    public function select(int $id): void
-    {
-        $this->creating = false;
-        $this->mode = 'edit';
-        $this->load(Role::findOrFail($id));
-        $this->resetValidation();
-    }
+    public bool $isActive = true;
 
     public function setMode(string $mode): void
     {
-        $this->mode = $mode === 'compare' ? 'compare' : 'edit';
+        $this->mode = $mode === 'compare' ? 'compare' : 'list';
     }
 
     #[RequiresPermission('roles.create')]
-    public function startCreate(): void
+    public function openCreate(): void
     {
-        $this->creating = true;
-        $this->mode = 'edit';
-        $this->roleId = null;
-        $this->preset = '';
-        $this->name = '';
-        $this->rank = in_array(30, array_keys($this->rankChoices()), true) ? 30 : (array_key_last($this->rankChoices()) ?? 20);
-        $this->permissions = [];
-        $this->scopes = $this->withDefaultScopes([]);
+        $this->reset(['name', 'code', 'codeEdited', 'description', 'parentId', 'sensitive', 'protectDelete']);
+        $this->defaultScope = 'all';
+        $this->rank = 30;
+        $this->isActive = true;
         $this->resetValidation();
+        $this->panel = true;
     }
 
-    /** Start a new role from a ready-made preset (e.g. Line Manager) or a copy of an existing role. */
-    public function updatedPreset(string $value): void
+    public function closePanel(): void
     {
-        if (! $this->creating) {
-            return;
-        }
-        if (str_starts_with($value, 'role:') && ($from = Role::find((int) substr($value, 5)))) {
-            $this->permissions = $from->is_system ? Access::keys() : $from->permissions;
-            $this->scopes = $this->withDefaultScopes($from->scopes ?? []);
-            $this->name = $from->name.' (copy)';
-        } elseif ($def = config('access.presets')[$value] ?? null) {
-            $this->permissions = Access::normalize($def['permissions']);
-            $this->scopes = $this->withDefaultScopes($def['scopes'] ?? []);
-            $this->rank = isset($this->rankChoices()[$def['rank']]) ? $def['rank'] : $this->rank;
-            $this->name = $def['name'];
-        }
-        $this->permissions = array_values(array_filter($this->permissions, fn ($k) => $this->grantable($k)));
+        $this->panel = false;
     }
 
-    #[RequiresPermission('roles.create', 'roles.update')]
-    public function save(): void
+    /** Copying another role starts from its reach and sensitive switches. */
+    public function updatedParentId($value): void
+    {
+        $parent = $value ? Role::find((int) $value) : null;
+        if ($parent) {
+            $this->sensitive = $parent->sensitiveKeys();
+            $this->defaultScope = $parent->widestScope() ?? 'all';
+            $this->rank = min($parent->is_system ? 90 : $parent->rank, 90);
+            $this->description = $this->description ?: 'Based on '.$parent->name.'.';
+        }
+    }
+
+    /** The code follows the name until someone types their own. */
+    public bool $codeEdited = false;
+
+    public function updatedName(string $value): void
+    {
+        if (! $this->codeEdited) {
+            $this->code = trim($value) === '' ? '' : Role::uniqueCode($value, auth()->user()->company_id);
+        }
+    }
+
+    public function updatedCode(): void
+    {
+        $this->codeEdited = true;
+    }
+
+    #[RequiresPermission('roles.create')]
+    public function create()
     {
         $me = auth()->user();
-        $role = $this->creating ? null : Role::find($this->roleId);
-        abort_unless($this->creating ? $me->can('roles.create') : ($role && $me->can('roles.update') && $this->editable($role)), 403);
-
-        $builtIn = $role?->isBuiltIn() ?? false;
+        abort_unless($me->isSuperAdmin(), 403);
+        $this->code = strtoupper(trim($this->code));
         $this->validate([
-            'name' => $builtIn ? [] : ['required', 'string', 'max:80',
-                Rule::unique('roles', 'name')->where('company_id', $me->company_id)->ignore($role?->id)],
-            'rank' => $builtIn ? [] : ['integer', Rule::in(array_keys($this->rankChoices()))],
-            'permissions' => 'array',
-            'permissions.*' => [Rule::in(Access::keys())],
-            'scopes.*' => [Rule::in(array_keys(config('access.scopes')))],
-        ], [], ['permissions.*' => 'permission', 'scopes.*' => 'reach']);
+            'name' => ['required', 'string', 'max:80', Rule::unique('roles', 'name')->where('company_id', $me->company_id)],
+            'code' => ['required', 'string', 'max:40', 'regex:/^[A-Z][A-Z0-9_]*$/', Rule::unique('roles', 'code')->where('company_id', $me->company_id)],
+            'description' => ['nullable', 'string', 'max:500'],
+            'parentId' => ['nullable', Rule::exists('roles', 'id')->where('company_id', $me->company_id)],
+            'defaultScope' => [Rule::in(array_keys(config('access.scopes')))],
+            'rank' => [Rule::in([20, 30, 50, 90])],
+            'sensitive.*' => [Rule::in(array_keys(config('access.sensitive')))],
+        ], ['code.regex' => 'Use capital letters, numbers and underscores, starting with a letter (e.g. HR_MANAGER).'], ['parentId' => 'role to copy']);
 
-        // Keys you may not grant keep whatever the role already had.
-        $before = $role?->permissions ?? [];
-        $kept = array_filter($before, fn ($k) => ! $this->grantable($k));
-        $chosen = array_filter($this->permissions, fn ($k) => $this->grantable($k));
-        $permissions = Access::normalize([...$kept, ...$chosen]);
-        $scopes = collect($this->scopes)->only(collect(Access::branches())->filter(fn ($b) => $b['scoped'] ?? false)->keys())
-            ->filter(fn ($v, $branch) => in_array("$branch.view", $permissions, true))->all();
+        $parent = $this->parentId ? Role::find($this->parentId) : null;
+        $permissions = collect($parent?->grants() ?? [])->reject(fn ($k) => Access::isSensitive($k))->merge($this->sensitive)->all();
+        $scopes = collect(Access::branches())->filter(fn ($b) => $b['scoped'] ?? false)->map(fn () => $this->defaultScope)->all();
 
-        $data = ['permissions' => $permissions, 'scopes' => $scopes ?: null];
-        if (! $builtIn) {
-            $data += ['name' => trim($this->name), 'rank' => $this->rank];
-        }
-        $beforeScopes = $role?->scopes ?? [];
-        $role ? $role->update($data) : $role = Role::create($data);
-
-        $added = array_values(array_diff($permissions, $before));
-        $removed = array_values(array_diff($before, $permissions));
-        $scopeChanges = collect($scopes + $beforeScopes)->keys()
-            ->filter(fn ($b) => ($scopes[$b] ?? null) !== ($beforeScopes[$b] ?? null))
-            ->mapWithKeys(fn ($b) => [$b => ['from' => $beforeScopes[$b] ?? '—', 'to' => $scopes[$b] ?? '—']])->all();
-        AuditLog::record($this->creating ? 'Role created' : 'Role access updated', 'Role', $role->name, array_filter([
-            'permissions added' => $added, 'permissions removed' => $removed, 'reach' => $scopeChanges,
+        $role = Role::create([
+            'name' => trim($this->name), 'code' => $this->code, 'description' => trim($this->description) ?: null,
+            'parent_id' => $parent?->id, 'rank' => $this->rank, 'permissions' => $permissions, 'scopes' => $scopes,
+            'protect_delete' => $this->protectDelete, 'is_active' => $this->isActive,
+        ]);
+        AuditLog::record('Role created', 'Role', $role->name, array_filter([
+            'code' => $role->code, 'copied from' => $parent?->name, 'default reach' => config('access.scopes')[$this->defaultScope],
+            'sensitive data' => array_map(fn ($k) => config('access.sensitive')[$k], $this->sensitive),
         ]));
+        session()->flash('status', $role->name.' created. Now choose what it may do.');
 
-        $this->creating = false;
-        $this->load($role->fresh());
-        session()->flash('status', $role->name.' saved: '.count($added).' added, '.count($removed).' removed.');
+        return $this->redirectRoute('roles.permissions', $role, navigate: true);
     }
 
     #[RequiresPermission('roles.delete')]
     public function delete(int $id): void
     {
+        abort_unless(auth()->user()->isSuperAdmin(), 403);
         $role = Role::findOrFail($id);
-        if ($role->isBuiltIn() || ! $this->editable($role)) {
-            session()->flash('error', 'Built-in roles cannot be deleted.');
+        if ($error = $this->deleteRefusal($role)) {
+            session()->flash('error', $error);
 
             return;
         }
-        if (User::where('role_id', $role->id)->exists()) {
-            session()->flash('error', 'Move everyone off “'.$role->name.'” before deleting it.');
-
-            return;
-        }
-        AuditLog::record('Role deleted', 'Role', $role->name);
+        AuditLog::record('Role deleted', 'Role', $role->name, ['code' => $role->code]);
         $role->delete();
-        $this->load(null);
+        session()->flash('status', $role->name.' deleted.');
     }
 
-    /** May the signed-in user change this role at all? */
-    public function editable(Role $role): bool
+    /** Why a role cannot be deleted, or null. Shown as the Delete button's tooltip too. */
+    public function deleteRefusal(Role $role): ?string
     {
-        $me = auth()->user();
-
-        return ! $role->is_system && $role->rank < $me->rank() && $role->id !== $me->role_id;
-    }
-
-    /** May the signed-in user switch this key on or off? */
-    public function grantable(string $key): bool
-    {
-        $me = auth()->user();
-
-        return $me->isSuperAdmin() || ($me->hasPermission($key) && ! Access::isProtected($key));
-    }
-
-    /** @return array<int, string> rank => label, all below the signed-in user */
-    public function rankChoices(): array
-    {
-        $all = [20 => 'Staff level', 30 => 'Manager level', 50 => 'Admin level', 90 => 'Senior admin level'];
-
-        return array_filter($all, fn ($label, $rank) => $rank < auth()->user()->rank(), ARRAY_FILTER_USE_BOTH);
-    }
-
-    private function load(?Role $role): void
-    {
-        $role ??= Role::orderByDesc('rank')->orderBy('name')->first();
-        $this->roleId = $role?->id;
-        $this->name = $role?->name ?? '';
-        $this->rank = $role?->rank ?? 30;
-        $this->permissions = $role ? ($role->is_system ? Access::keys() : $role->permissions) : [];
-        $this->scopes = $this->withDefaultScopes($role?->scopes ?? []);
-    }
-
-    /** @return array<string, string> every people-data branch with a reach (default: all employees) */
-    private function withDefaultScopes(array $scopes): array
-    {
-        foreach (Access::branches() as $key => $branch) {
-            if ($branch['scoped'] ?? false) {
-                $scopes[$key] ??= 'all';
-            }
-        }
-
-        return $scopes;
-    }
-
-    /** Ticking an action also ticks View for that menu. */
-    public function updatedPermissions(): void
-    {
-        $this->permissions = Access::normalize($this->permissions);
+        return match (true) {
+            $role->isBuiltIn() => 'System role: it cannot be deleted.',
+            $role->protect_delete => 'Deletion is switched off for this role. Turn it off on the role first.',
+            User::where('role_id', $role->id)->exists() || UserRole::where('role_id', $role->id)->whereIn('status', ['active', 'pending'])->exists() => 'People still have this role. Move them to another role first.',
+            default => null,
+        };
     }
 
     public function render()
     {
-        $roles = Role::withCount('users')->orderByDesc('rank')->orderBy('name')->get();
-        $role = $this->creating ? null : $roles->firstWhere('id', $this->roleId);
         $me = auth()->user();
+        $roles = Role::with('parent')->withCount('users')
+            ->withCount(['assignments as extra_count' => fn ($q) => $q->inEffect()])
+            ->when($this->search, fn ($q) => $q->where(fn ($w) => $w->where('name', 'ilike', "%{$this->search}%")->orWhere('code', 'ilike', "%{$this->search}%")))
+            ->orderByDesc('rank')->orderBy('name')->get();
+        $all = $this->search ? Role::orderByDesc('rank')->orderBy('name')->get() : $roles;
+        $pendingChanges = RoleChange::where('status', 'pending')->pluck('role_id')->all();
 
         return view('livewire.role-manager', [
             'roles' => $roles,
-            'role' => $role,
+            'allRoles' => $all,
+            'pendingChanges' => $pendingChanges,
             'modules' => Access::modules(),
-            'actionLabels' => config('access.actions'),
             'scopeLabels' => config('access.scopes'),
-            'presets' => config('access.presets'),
-            'canEdit' => $this->creating ? $me->can('roles.create') : ($role && $me->can('roles.update') && $this->editable($role)),
-            'lockReason' => match (true) {
-                $this->creating || ! $role => null,
-                $role->is_system => 'Super Admin always has full access. It cannot be changed.',
-                ! $me->can('roles.update') => 'You can view roles. Only a Super Admin can change them.',
-                $role->id === $me->role_id => 'You cannot change your own role.',
-                $role->rank >= $me->rank() => 'Only someone ranked above this role can change it.',
-                default => null,
-            },
+            'sensitiveLabels' => config('access.sensitive'),
+            'canManage' => $me->isSuperAdmin(),
+            'canGive' => fn ($role) => app(AccessApprovals::class)->canGive($me, $role),
+            'stats' => [
+                'roles' => Role::count(),
+                'active' => Role::where('is_active', true)->count(),
+                'people' => User::where('company_id', $me->company_id)->where('is_active', true)->count(),
+                'locked' => Role::where(fn ($q) => $q->where('protect_delete', true)->orWhere('is_system', true))->count(),
+                'pending' => UserRole::where('status', 'pending')->count(),
+                'expiring' => UserRole::inEffect()->where('kind', 'temporary')->whereDate('ends_on', '<=', today()->addDays(7))->count(),
+            ],
         ]);
     }
 }

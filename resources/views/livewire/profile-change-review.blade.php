@@ -4,6 +4,38 @@
         <a href="{{ route('employees') }}" wire:navigate class="text-sm text-[var(--brand)]">Employee Directory</a>
     </x-page-header>
 
+    @if (session('status'))<div class="mb-4 rounded-md border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-800" role="status">{{ session('status') }}</div>@endif
+    @if ($appeals->isNotEmpty())
+        <section class="card mb-4 border-l-4 border-l-violet-400" aria-labelledby="appeals-h">
+            <h2 id="appeals-h" class="font-semibold text-slate-900">Second review asked ({{ $appeals->count() }})</h2>
+            <p class="mb-3 text-sm text-slate-500">These employees disagree with a rejection and asked you, as the person above the reviewer, to look again.</p>
+            <ul class="space-y-3">
+                @foreach ($appeals as $a)
+                    <li class="rounded-lg border border-slate-200 p-3 text-sm" wire:key="appeal-{{ $a->id }}">
+                        <p class="font-medium text-slate-900">{{ $a->employee->display_name }} <span class="font-normal text-slate-500">· rejected by {{ $a->decider?->name ?? 'HR' }} {{ $a->decided_at?->format('d M Y') }}</span></p>
+                        <ul class="mt-2 space-y-1">
+                            @foreach ($a->rejectedChanges() as $c)
+                                <li>{{ $c['label'] }}: {{ $c['current'] ?: '—' }} → <span class="font-medium">{{ $c['requested'] ?: '—' }}</span>@if (! empty($c['comment']))<span class="block text-xs text-rose-700">Rejection reason: {{ $c['comment'] }}</span>@endif</li>
+                            @endforeach
+                        </ul>
+                        <p class="mt-2 rounded bg-violet-50 p-2 text-violet-900"><span class="font-medium">Employee's note:</span> {{ $a->appeal_note }}</p>
+                        @if ($canDecide)
+                            <div class="mt-3 grid gap-2 sm:grid-cols-[1fr_auto_auto] sm:items-start">
+                                <div>
+                                    <label class="sr-only" for="reply-{{ $a->id }}">Reply if you keep the rejection</label>
+                                    <input id="reply-{{ $a->id }}" wire:model="appealReply.{{ $a->id }}" class="input" placeholder="Reply if you keep the rejection">
+                                    @error('appealReply.'.$a->id)<p class="error">{{ $message }}</p>@enderror
+                                </div>
+                                <button type="button" wire:click="uphold({{ $a->id }})" class="btn">Keep rejection</button>
+                                <button type="button" wire:click="overturn({{ $a->id }})" wire:confirm="Approve these changes and apply them to the profile?" class="btn-primary">Approve changes</button>
+                            </div>
+                        @endif
+                    </li>
+                @endforeach
+            </ul>
+        </section>
+    @endif
+
     <div class="card mb-4">
         <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>

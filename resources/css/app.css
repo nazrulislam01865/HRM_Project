@@ -50,6 +50,9 @@
         .table-stack tbody td.td.stack-actions { @apply justify-start pt-1; }
         .table-stack tbody td.td.stack-actions > * { @apply flex-wrap justify-start; }
         .table-stack tbody td.td:empty { @apply hidden; }
+        .table-stack tbody th { @apply block w-full p-0 text-left; }
+        .table-stack tbody th.td.stack-title { @apply pb-1; }
+        .table-stack caption { @apply sr-only; }
     }
     .tracking-compact .td { @apply px-3 py-2 align-middle; }
     .tracking-compact .th { @apply px-3 py-2.5; }

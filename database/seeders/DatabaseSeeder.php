@@ -2,9 +2,33 @@
 
 namespace Database\Seeders;
 
+/*
+|--------------------------------------------------------------------------
+| LOCAL DEVELOPMENT TEST ACCOUNTS (never use on the live server)
+|--------------------------------------------------------------------------
+| Sign in at http://localhost:8000/login
+|
+| Role           | Email                     | Password
+| ---------------|---------------------------|----------
+| Super Admin    | admin@example.com         | password
+| Super Admin 2  | super2@example.com        | (chosen by you, see below)
+| Admin (HR)     | hr.admin@example.com      | password
+| Line Manager   | manager@example.com       | password
+| Employee       | li.wei@example.com        | password
+|
+| Second Super Admin (needed for the two-approver checks), run once locally:
+|   php artisan hrm:add-user super2@example.com --name="Second Super" --role=super-admin
+| It asks for the password privately.
+|
+| Live server accounts are NOT stored here. Create them over SSH with hrm:add-user
+| and choose their passwords yourself.
+*/
+
+use App\Models\AuditLog;
 use App\Models\Company;
 use App\Models\Department;
 use App\Models\Employee;
+use App\Models\HrDocument;
 use App\Models\Position;
 use App\Models\Role;
 use App\Models\User;
@@ -33,13 +57,13 @@ class DatabaseSeeder extends Seeder
         $admin_user = User::where('email', 'admin@example.com')->first();
         // No sample notifications: every real notification links to the item it is about.
 
-        if (! \App\Models\AuditLog::withoutGlobalScopes()->where('company_id', $company->id)->exists()) {
+        if (! AuditLog::withoutGlobalScopes()->where('company_id', $company->id)->exists()) {
             foreach ([
                 ['Role created', 'Role', 'Employee', ['permissions added' => ['profile.update', 'directory.view']], 6],
                 ['Company settings updated', 'Company', $company->name, ['theme_primary' => ['from' => '#2563eb', 'to' => '#3b6fe0']], 4],
                 ['Profile submission', 'Employee', 'Nusrat Jahan', ['status' => ['from' => 'Draft', 'to' => 'Submitted']], 2],
             ] as [$event, $type, $label, $changes, $daysAgo]) {
-                \App\Models\AuditLog::withoutGlobalScopes()->create([
+                AuditLog::withoutGlobalScopes()->create([
                     'company_id' => $company->id, 'actor_id' => $admin_user->id, 'actor_name' => $admin_user->name,
                     'event' => $event, 'record_type' => $type, 'record_label' => $label, 'changes' => $changes,
                 ])->forceFill(['created_at' => now()->subDays($daysAgo)])->save();
@@ -113,10 +137,10 @@ class DatabaseSeeder extends Seeder
         $templates = [];
         foreach ([
             ['Offer Letter', 'Offer letter', '1.0', "Dear {{employee_name}},\n\n{{company_name}} is pleased to offer you the position of {{position}} in the {{department}} department, starting on {{join_date}}, at a monthly salary of {{monthly_salary}}.\n\nThis offer is subject to the terms of the company's standard employment agreement. Please sign to confirm you accept it."],
-            ['Employee Handbook Acknowledgment', 'Policy acknowledgment', '1.0', "By signing, you confirm that you have read and understood the Employee Handbook, including the code of conduct, attendance and leave rules."],
-            ['Remote Work Policy Acknowledgment', 'Company policy', '1.0', "This policy explains when remote work is allowed and the security rules that apply. Sign to confirm you have read it."],
+            ['Employee Handbook Acknowledgment', 'Policy acknowledgment', '1.0', 'By signing, you confirm that you have read and understood the Employee Handbook, including the code of conduct, attendance and leave rules.'],
+            ['Remote Work Policy Acknowledgment', 'Company policy', '1.0', 'This policy explains when remote work is allowed and the security rules that apply. Sign to confirm you have read it.'],
         ] as [$title, $category, $version, $content]) {
-            $templates[] = \App\Models\HrDocument::withoutGlobalScopes()->firstOrCreate(
+            $templates[] = HrDocument::withoutGlobalScopes()->firstOrCreate(
                 ['company_id' => $company->id, 'title' => $title],
                 ['category' => $category, 'version' => $version, 'source' => 'text', 'content' => $content, 'updated_by' => $admin_user->id]
             );

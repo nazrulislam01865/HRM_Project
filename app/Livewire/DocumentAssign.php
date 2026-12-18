@@ -254,11 +254,13 @@ class DocumentAssign extends Component
         return $template;
     }
 
+    #[\App\Support\RequiresPermission('assign.create')]
     public function saveDraft()
     {
         return $this->store('draft');
     }
 
+    #[\App\Support\RequiresPermission('assign.create')]
     public function send()
     {
         return $this->store('sent');
@@ -310,6 +312,7 @@ class DocumentAssign extends Component
     }
 
     /** Leave this one as a draft and go on to the next document to review. */
+    #[\App\Support\RequiresPermission('assign.create')]
     public function skip()
     {
         session()->flash('status', 'Kept as a draft. You can send it later from Tracking > Drafts.');

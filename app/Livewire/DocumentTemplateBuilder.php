@@ -73,11 +73,13 @@ class DocumentTemplateBuilder extends Component
         return $names;
     }
 
+    #[\App\Support\RequiresPermission('templates.create', 'templates.update')]
     public function saveDraft()
     {
         return $this->persist('draft');
     }
 
+    #[\App\Support\RequiresPermission('templates.create', 'templates.update')]
     public function publish()
     {
         return $this->persist('active');
@@ -86,6 +88,7 @@ class DocumentTemplateBuilder extends Component
     private function persist(string $status)
     {
         $existing = $this->template();
+        abort_unless(auth()->user()->can($existing ? 'templates.update' : 'templates.create'), 403);
         $text = trim(strip_tags(str_replace(['<br>', '&nbsp;'], ' ', $this->content)));
 
         $this->validate([
@@ -152,6 +155,7 @@ class DocumentTemplateBuilder extends Component
      * Save a new custom variable to the company's library and return its key for the editor to insert.
      * source: input (HR types it when assigning) or profile (read from an employee field).
      */
+    #[\App\Support\RequiresPermission('templates.create', 'templates.update')]
     public function createVariable(string $label, string $source = 'input', ?string $field = null, ?string $default = null): ?string
     {
         $label = trim(preg_replace('/\s+/', ' ', $label));
@@ -211,6 +215,7 @@ class DocumentTemplateBuilder extends Component
         return $items;
     }
 
+    #[\App\Support\RequiresPermission('templates.create', 'templates.update')]
     public function resetFooter(): void
     {
         $this->footer = DocumentService::FOOTER_DEFAULT;
@@ -248,6 +253,7 @@ class DocumentTemplateBuilder extends Component
             'labels' => $labels,
             'catalog' => $catalog,
             'autoKeys' => array_keys(DocumentService::employeeFields() + DocumentService::ALIASES),
+            'aliases' => DocumentService::ALIASES,
             'fieldChoices' => DocumentService::employeeFields(),
             // Quick additions for the page footer (token => chip text).
             'footerTokens' => ['Page {{page}} of {{pages}}' => 'Page X of Y', '{{company_name}}' => 'Company name', '{{document_title}}' => 'Document title',

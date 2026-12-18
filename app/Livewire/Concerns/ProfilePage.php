@@ -22,7 +22,7 @@ trait ProfilePage
 
         // Signing is on the Review & Sign screen; this tab lists them (newest first, anything waiting on top).
         // HR also sees what is not sent yet (drafts and documents waiting for the profile); the employee never does.
-        $hrView = $employee->user_id !== auth()->id() && auth()->user()->can('documents.manage');
+        $hrView = $employee->user_id !== auth()->id() && auth()->user()->can('tracking.view');
         $all = ($hrView ? \App\Models\EmployeeDocument::where('employee_id', $employee->id)->whereIn('status', ['sent', 'draft', 'scheduled']) : $employee->documents())
             ->with('template')->orderByDesc('assigned_at')->get()
             ->sortBy(fn ($d) => $d->needsAction() ? 0 : 1)->values();
@@ -51,7 +51,7 @@ trait ProfilePage
             'requests' => $requests,
             'awaitingHr' => $requests->contains('status', 'pending'),
             'isOwner' => $user->can('update', $employee),
-            'canReview' => $user->can('profile-changes.review'),
+            'canReview' => $user->can('review', $employee),
             'steps' => $employee->onboardingSteps(),
             'percent' => $employee->onboardingPercent(),
             'workDetails' => [

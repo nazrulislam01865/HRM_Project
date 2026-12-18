@@ -43,9 +43,15 @@ class Dashboard extends Component
             'deadline' => $me && ! $me->profile?->submitted_at ? $me->deadline() : null,
             'requests' => $me ? ProfileChangeRequest::where('employee_id', $me->id)->latest()->limit(3)->get() : collect(),
             'notifications' => $user->notifications()->latest()->limit(5)->get(),
-            'employees' => $user->can('employees.view') ? Employee::count() : null,
-            'awaitingReview' => $user->can('profile-changes.review') ? ProfileChangeRequest::where('status', 'pending')->count() : null,
-            'unsigned' => $user->can('documents.manage') ? \App\Models\EmployeeDocument::sent()->whereNull('accepted_at')->count() : null,
+            'employees' => $user->can('directory.view') ? Employee::count() : null,
+            // A Line Manager's team (people reporting to them), shown instead of company-wide figures.
+            'teamSize' => $me ? Employee::where('reporting_manager_id', $me->id)->count() : 0,
+            'decides' => $user->can('profile_changes.approve'),
+            'awaitingReview' => $user->can('profile_changes.view') ? \App\Livewire\ProfileChangeReview::reviewable($user)->where('status', 'pending')->count() : null,
+            'teamDocs' => $user->can('tracking.view') && $user->scopeFor('tracking') !== 'all',
+            'unsigned' => $user->can('tracking.view') ? \App\Models\EmployeeDocument::sent()->whereNull('accepted_at')
+                ->when($user->scopeFor('tracking') !== 'all', fn ($q) => $q->whereHas('employee', fn ($e) => \App\Support\Access::limit($e, $user, 'tracking')))
+                ->count() : null,
         ]);
     }
 }

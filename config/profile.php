@@ -10,7 +10,6 @@ return [
             'personal_email' => ['Personal email', true, 'email'],
             'personal_phone' => ['Personal phone', true, 'phone'],
             'whatsapp' => ['WhatsApp number', false, 'phone'],
-            'local_name' => ['Name in local script', false, 'text'],
             'alt_phone' => ['Alternate phone', false, 'phone'],
         ],
         'Present Address' => [

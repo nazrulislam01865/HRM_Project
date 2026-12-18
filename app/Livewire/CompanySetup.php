@@ -31,6 +31,7 @@ class CompanySetup extends Component
     }
 
     /** The logo uploads and is stored immediately, ahead of the rest of the form. */
+    #[\App\Support\RequiresPermission('company.update')]
     public function saveLogo(): void
     {
         $this->validate(['logo' => 'required|image|max:1024']);
@@ -45,6 +46,7 @@ class CompanySetup extends Component
         session()->flash('status', 'Logo updated.');
     }
 
+    #[\App\Support\RequiresPermission('company.update')]
     public function removeLogo(): void
     {
         $company = auth()->user()->company;
@@ -56,6 +58,7 @@ class CompanySetup extends Component
         session()->flash('status', 'Logo removed.');
     }
 
+    #[\App\Support\RequiresPermission('company.update')]
     public function save()
     {
         $this->validate([

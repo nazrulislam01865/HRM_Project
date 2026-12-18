@@ -43,12 +43,8 @@ class SetupCompany extends Command
         DB::transaction(function () use ($companyName, $adminName, $email, $password) {
             $company = Company::create(['name' => $companyName, 'code' => strtoupper(Str::limit(Str::slug($companyName, ''), 10, ''))]);
 
-            $admin = Role::withoutGlobalScopes()->create([
-                'company_id' => $company->id, 'name' => 'Admin', 'is_system' => true, 'permissions' => array_keys(config('permissions')),
-            ]);
-            Role::withoutGlobalScopes()->create([
-                'company_id' => $company->id, 'name' => 'Employee', 'is_system' => false, 'permissions' => ['profile.self'],
-            ]);
+            // The first account is the Super Admin; it appoints Admins, who add employees.
+            $admin = Role::ensureDefaults($company->id);
 
             User::create(['name' => $adminName, 'email' => $email, 'password' => $password, 'company_id' => $company->id, 'role_id' => $admin->id]);
         });

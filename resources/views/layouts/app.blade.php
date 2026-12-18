@@ -10,6 +10,8 @@
     @endauth
 </head>
 <body class="min-h-screen bg-slate-100 font-sans text-slate-800">
+{{-- Which account this page was opened for; resources/js/session-guard.js warns open tabs when it changes. --}}
+<span id="auth-user" data-id="{{ auth()->id() ?? '' }}" hidden></span>
 @guest
     <main class="p-4">{{ $slot }}</main>
 @endguest
@@ -23,6 +25,8 @@
         // Sidebar state lives in plain cookies so the first paint already matches it (no jump on page change).
         $navCollapsed = ($_COOKIE['nav_collapsed'] ?? '') === '1';
         $myEmployee = \App\Models\Employee::where('user_id', $user->id)->first();
+        // People who report to this user: as Line Manager they get a "My team" item.
+        $teamSize = $myEmployee ? \App\Models\Employee::where('reporting_manager_id', $myEmployee->id)->count() : 0;
         $icons = [
             'home' => 'M2.25 12l8.954-8.955a1.126 1.126 0 011.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25',
             'users' => 'M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z',
@@ -32,46 +36,48 @@
         $groups = [
             ['label' => 'Workspace', 'icon' => 'home', 'items' => [
                 ['Role dashboard', 'dashboard', ''],
-                ['My approvals', 'approvals', 'profile-changes.review'],
+                ['My approvals', 'approvals', 'profile_changes.approve'],
                 ['Notifications', 'notifications', ''],
                 ['My profile', 'my-profile', ''],
                 ['Account and security', 'account', ''],
             ]],
             ['label' => 'Onboarding & Profile', 'icon' => 'users', 'items' => [
-                // 'self' items: for employees only (people with an employee record and no access to the directory).
-                // HR reaches their own profile from Workspace > My profile. 'params' fills the route, 'tab' the profile tab.
+                // Each item shows only when the role holds its key (config/access.php). 'self' items are anyone's own
+                // records, shown when the user has an employee record. 'params' fills the route, 'tab' the profile tab.
                 ['Edit my profile', 'employees.edit', 'self', 'params' => $myEmployee],
                 ['My HR documents', 'employees.show', 'self', 'params' => $myEmployee, 'tab' => 'hrdocs'],
                 ['My change requests', 'employees.show', 'self', 'params' => $myEmployee, 'tab' => 'history'],
-                ['Employee directory', 'employees', 'employees.view', 'also' => ['employees.work']],
-                ['Add employee', 'employees.create', 'employees.manage'],
-                ['Profile correction requests', 'profile-changes', 'profile-changes.review'],
+                ['My team', 'employees', 'team', 'query' => ['team' => 1]],
+                ['Employee directory', 'employees', 'directory.view', 'also' => ['employees.work']],
+                ['Add employee', 'employees.create', 'add_employee.create'],
+                ['Profile correction requests', 'profile-changes', 'profile_changes.view'],
                 // 'children' renders a sub-menu under the item; extra route names mark it active.
-                ['HR Document Library', 'documents', 'documents.manage', null, 'children' => [
-                    ['Document templates', 'documents'],
-                    ['Create Template', 'documents.create', ['documents.edit']],
-                    ['Assign Document', 'documents.assign'],
-                    ['Tracking', 'documents.tracking'],
+                // A parent with children shows when any child is allowed; it links to the first allowed child.
+                ['HR Document Library', 'documents', 'any', null, 'children' => [
+                    ['Document templates', 'documents', [], 'templates.view'],
+                    ['Create Template', 'documents.create', ['documents.edit'], 'templates.create'],
+                    ['Assign Document', 'documents.assign', [], 'assign.create'],
+                    ['Tracking', 'documents.tracking', [], 'tracking.view'],
                 ]],
             ]],
             ['label' => 'Master Data Setup', 'icon' => 'data', 'items' => [
-                ['Departments & positions', 'master-data', 'master-data.manage'],
-                ['Grades master', 'grades', 'master-data.manage'],
+                ['Departments & positions', 'master-data', 'org_structure.view'],
+                ['Grades master', 'grades', 'grades.view'],
                 // A 4th value puts the item under a labelled section inside the group.
-                ['Role, grade & reporting', 'role-assignments', 'employees.manage', 'Onboarding & profile'],
-                ['Onboarding checklist', 'onboarding', 'employees.manage', 'Onboarding & profile'],
-                ['Document setup', 'document-setup', 'master-data.manage', 'Document'],
-                ['Document requirements', 'document-requirements', 'master-data.manage', 'Document'],
-                ['Category / Type', 'document-types', 'master-data.manage', 'Document'],
+                ['Role, grade & reporting', 'role-assignments', 'role_assignments.view', 'Onboarding & profile'],
+                ['Onboarding checklist', 'onboarding', 'onboarding.view', 'Onboarding & profile'],
+                ['Document setup', 'document-setup', 'document_setup.view', 'Document'],
+                ['Document requirements', 'document-requirements', 'document_requirements.view', 'Document'],
+                ['Category / Type', 'document-types', 'document_types.view', 'Document'],
             ]],
             ['label' => 'Reporting & Admin', 'icon' => 'shield', 'items' => [
                 ['Reports', 'reports', 'reports.view'],
-                ['Import preview and results', 'imports', 'imports.manage'],
-                ['Company settings', 'company', 'company.manage'],
-                ['Users', 'users', 'users.manage'],
-                ['Roles & access', 'roles', 'roles.manage'],
+                ['Import preview and results', 'imports', 'imports.create'],
+                ['Company settings', 'company', 'company.view'],
+                ['Users', 'users', 'users.view'],
+                ['Roles & access', 'roles', 'roles.view'],
                 ['Audit log', 'audit', 'audit.view'],
-                ['Sent emails', 'sent-emails', 'audit.view'],
+                ['Sent emails', 'sent-emails', 'sent_emails.view'],
             ]],
         ];
     @endphp
@@ -111,13 +117,24 @@
                     $isActive = fn ($i) => match (true) {
                         ($i[2] ?? '') === 'self' => $ownTab !== null && $ownTab === ($i['tab'] ?? 'edit'),
                         $i[1] === 'my-profile' => $ownTab === 'view' || request()->routeIs('my-profile'),
-                        default => ! ($ownProfile && $i[1] === 'employees') && request()->routeIs(...$routesOf($i)),
+                        ($i[2] ?? '') === 'team' => request()->routeIs('employees') && request()->boolean('team'),
+                        default => ! ($ownProfile && $i[1] === 'employees') && ! ($i[1] === 'employees' && request()->boolean('team')) && request()->routeIs(...$routesOf($i)),
                     };
-                    $linkTo = fn ($i) => route($i[1], array_filter([$i['params'] ?? null, ...(isset($i['tab']) ? ['tab' => $i['tab']] : [])], fn ($v) => $v !== null));
+                    $linkTo = fn ($i) => route($i[1], array_filter([$i['params'] ?? null, ...(isset($i['tab']) ? ['tab' => $i['tab']] : []), ...($i['query'] ?? [])], fn ($v) => $v !== null));
                 @endphp
                 @foreach ($groups as $group)
                     @php
-                        $items = collect($group['items'])->filter(fn ($i) => $i[2] === '' || ($i[2] === 'self' ? $myEmployee !== null && ! $user->can('employees.view') : $user->can($i[2])));
+                        // Only what the role may open is shown; a group with nothing allowed disappears.
+                        $childOk = fn ($c) => $user->can($c[3]);
+                        $allowed = fn ($i) => match ($i[2]) {
+                            '' => true,
+                            'self' => $myEmployee !== null,
+                            'team' => $teamSize > 0 && $user->can('directory.view'),
+                            'any' => collect($i['children'] ?? [])->contains($childOk),
+                            default => $user->can($i[2]),
+                        };
+                        $items = collect($group['items'])->filter($allowed)
+                            ->map(fn ($i) => isset($i['children']) ? ['children' => array_values(array_filter($i['children'], $childOk))] + $i : $i);
                         $current = $items->contains(fn ($i) => $isActive($i));
                     @endphp
                     @php $slug = \Illuminate\Support\Str::slug($group['label']); $open = $current || ($_COOKIE['nav_g_'.$slug] ?? '') === '1'; @endphp
@@ -145,7 +162,7 @@
                                     @endif
                                     @if (! empty($item['children']))
                                         @php $inside = request()->routeIs(...$routesOf($item)); @endphp
-                                        <a href="{{ route($item[1]) }}" wire:navigate class="relative mt-1 flex items-center rounded-lg py-2 pl-5 pr-3 text-[13px] font-semibold transition {{ $inside ? 'text-white' : 'text-slate-300 hover:bg-white/5 hover:text-white' }}">
+                                        <a href="{{ route($item['children'][0][1]) }}" wire:navigate class="relative mt-1 flex items-center rounded-lg py-2 pl-5 pr-3 text-[13px] font-semibold transition {{ $inside ? 'text-white' : 'text-slate-300 hover:bg-white/5 hover:text-white' }}">
                                             <span class="absolute left-1.5 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full {{ $inside ? 'bg-white' : 'bg-white/25' }}"></span>
                                             {{ $item[0] }}
                                         </a>

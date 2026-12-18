@@ -149,6 +149,7 @@ class DocumentMerge extends Component
         }
     }
 
+    #[\App\Support\RequiresPermission('assign.create')]
     public function generatePreview(): void
     {
         $this->previews = [];
@@ -171,6 +172,7 @@ class DocumentMerge extends Component
         return response()->streamDownload(fn () => print ($bytes), $this->fileName($employee), ['Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']);
     }
 
+    #[\App\Support\RequiresPermission('assign.create')]
     public function assignGenerated()
     {
         $docs = $this->documents();

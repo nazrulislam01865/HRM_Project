@@ -15,7 +15,7 @@
     </div>
 @endif
 @if (! $employee->user_id && $mode === 'view')
-    @can('employees.manage')
+    @can('add_employee.invite')
         <div class="mb-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900"><strong>No portal login yet.</strong> {{ $employee->first_name }} can't fill in their profile or sign documents until you use <strong>Invite to portal</strong>. Documents for them are kept on hold until then.</div>
     @endcan
 @endif
@@ -39,8 +39,10 @@
                 <a href="{{ route('employees.show', $employee) }}" wire:navigate class="btn-primary">View Profile</a>
             @endif
             @if ($mode === 'view')
-                @can('employees.manage')
+                @can('work_details.update')
                     <a href="{{ route('employees.work', $employee) }}" wire:navigate class="btn">Edit work details</a>
+                @endcan
+                @can('add_employee.invite')
                     @if (! $employee->user_id && ! $isOwner)
                         <button type="button" wire:click="invite" wire:loading.attr="disabled" wire:target="invite" class="btn-primary"
                                 wire:confirm="Create a login for {{ $employee->display_name }} and email it to {{ $employee->work_email }}? Documents on hold for them are sent too.">Invite to portal</button>

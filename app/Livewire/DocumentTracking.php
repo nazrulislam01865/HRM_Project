@@ -125,9 +125,20 @@ class DocumentTracking extends Component
         };
     }
 
-    private function filtered(): Builder
+    /** Assignments of the employees this user reaches (a Line Manager sees only their team). */
+    private function docs(): Builder
     {
         $query = EmployeeDocument::query();
+        if (auth()->user()->scopeFor('tracking') !== 'all') {
+            $query->whereHas('employee', fn ($e) => \App\Support\Access::limit($e, auth()->user(), 'tracking'));
+        }
+
+        return $query;
+    }
+
+    private function filtered(): Builder
+    {
+        $query = $this->docs();
         self::applyState($query, $this->tab);
         if ($this->status !== '') {
             self::applyState($query, $this->status);
@@ -151,18 +162,21 @@ class DocumentTracking extends Component
         return $query;
     }
 
+    #[\App\Support\RequiresPermission('tracking.update')]
     public function remind(int $id): void
     {
-        $assignment = EmployeeDocument::with('employee')->where('status', 'sent')->whereNull('accepted_at')->whereNull('declined_at')->findOrFail($id);
+        $assignment = $this->docs()->with('employee')->where('status', 'sent')->whereNull('accepted_at')->whereNull('declined_at')->findOrFail($id);
         $sent = app(DocumentService::class)->remind($assignment);
         session()->flash('status', $sent ? "Reminder sent to {$assignment->employee->display_name}." : 'The reminder was added to their notifications, but the email could not be sent. Check the mail settings.');
     }
 
+    #[\App\Support\RequiresPermission('tracking.update')]
     public function remindEmployee(int $employeeId): void
     {
-        $this->sendReminders(EmployeeDocument::with('employee')->where('employee_id', $employeeId));
+        $this->sendReminders($this->docs()->with('employee')->where('employee_id', $employeeId));
     }
 
+    #[\App\Support\RequiresPermission('tracking.update')]
     public function bulkRemind(): void
     {
         $this->sendReminders($this->filtered()->with('employee'));
@@ -178,9 +192,10 @@ class DocumentTracking extends Component
             : "Sent {$rows->count()} ".str('reminder')->plural($rows->count()).", {$mailed} by email.");
     }
 
+    #[\App\Support\RequiresPermission('tracking.update')]
     public function extend(int $id): void
     {
-        $assignment = EmployeeDocument::where('status', 'sent')->whereNull('accepted_at')->findOrFail($id);
+        $assignment = $this->docs()->where('status', 'sent')->whereNull('accepted_at')->findOrFail($id);
         $base = $assignment->due_at && $assignment->due_at->isFuture() ? $assignment->due_at : now();
         $assignment->update(['due_at' => $base->copy()->addDays(7), 'reminded_at' => null]);
         AuditLog::record('Document deadline extended', 'Employee', $assignment->title, ['due' => $assignment->due_at->toDateString()]);
@@ -188,9 +203,10 @@ class DocumentTracking extends Component
     }
 
     /** Take an unsigned assignment back to draft: the employee stops seeing it, and HR can send it again later. */
+    #[\App\Support\RequiresPermission('tracking.update')]
     public function moveToDraft(int $id): void
     {
-        $assignment = EmployeeDocument::where('status', 'sent')->whereNull('accepted_at')->whereNull('declined_at')->findOrFail($id);
+        $assignment = $this->docs()->where('status', 'sent')->whereNull('accepted_at')->whereNull('declined_at')->findOrFail($id);
         $assignment->update(['status' => 'draft']);
         app(DocumentService::class)->notifyTakenBack($assignment, false);
         AuditLog::record('Document moved to draft', 'Employee', $assignment->title);
@@ -198,21 +214,24 @@ class DocumentTracking extends Component
         $this->tab = 'drafts';
     }
 
+    #[\App\Support\RequiresPermission('tracking.update')]
     public function revoke(int $id): void
     {
-        $assignment = EmployeeDocument::where('status', 'sent')->whereNull('accepted_at')->findOrFail($id);
+        $assignment = $this->docs()->where('status', 'sent')->whereNull('accepted_at')->findOrFail($id);
         $assignment->update(['status' => 'revoked']);
         app(DocumentService::class)->notifyTakenBack($assignment, true);
         AuditLog::record('Document revoked', 'Employee', $assignment->title);
         session()->flash('status', "“{$assignment->title}” was revoked. The employee was told and no longer sees it.");
     }
 
+    #[\App\Support\RequiresPermission('tracking.delete')]
     public function deleteDraft(int $id): void
     {
-        EmployeeDocument::whereIn('status', ['draft', 'revoked', 'scheduled'])->findOrFail($id)->delete();
+        $this->docs()->whereIn('status', ['draft', 'revoked', 'scheduled'])->findOrFail($id)->delete();
         session()->flash('status', 'Removed.');
     }
 
+    #[\App\Support\RequiresPermission('tracking.export')]
     public function export()
     {
         $rows = $this->filtered()->with(['employee.department', 'employee.position'])->orderBy('assigned_at')->get();
@@ -233,7 +252,7 @@ class DocumentTracking extends Component
 
     public function render()
     {
-        $base = fn () => EmployeeDocument::query();
+        $base = fn () => $this->docs();
         $counts = [
             'all' => self::applyState($base(), 'all')->count(),
             'pending' => self::applyState($base(), 'pending')->count(),

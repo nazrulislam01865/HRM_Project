@@ -92,5 +92,7 @@ test('employees get the grouped profile menu in the sidebar', function () {
 
     $this->actingAs($me)->get('/employees/'.$employee->id.'/edit')->assertOk()
         ->assertSee('Onboarding &amp; Profile', false)->assertSee('Edit my profile')->assertSee('My HR documents')->assertSee('My change requests')
-        ->assertDontSee('Add employee');
+        ->assertDontSee('Add employee')->assertDontSee('aria-disabled="true"', false);
+    // Only menus the role may open are listed.
+    $this->assertStringNotContainsString('href="'.route('employees.create').'"', $this->actingAs($me)->get('/employees/'.$employee->id.'/edit')->getContent());
 });

@@ -293,6 +293,15 @@ class ProfileEdit extends Component
         return $labels;
     }
 
+    /** Copy the present address into the permanent address (it can still be edited afterwards). */
+    public function copyPresentAddress(): void
+    {
+        foreach (['street', 'line2', 'city', 'state', 'postal', 'country'] as $part) {
+            $this->data['perm_'.$part] = (string) ($this->data['present_'.$part] ?? '');
+        }
+        $this->dispatch('toast', title: 'Address copied', message: 'Permanent address now matches the present address. Change it if it is different.', type: 'success');
+    }
+
     public function setTab(string $tab): void
     {
         if (in_array($tab, self::TABS, true)) {

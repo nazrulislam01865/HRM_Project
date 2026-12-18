@@ -221,7 +221,7 @@
                     </div>
                 @empty
                     <p class="text-sm text-slate-500">No templates yet.
-                        @can('documents.manage')<a href="{{ route('documents') }}" wire:navigate class="text-[var(--brand)] underline">Open HR document library</a>@endcan
+                        @can('templates.view')<a href="{{ route('documents') }}" wire:navigate class="text-[var(--brand)] underline">Open HR document library</a>@endcan
                     </p>
                 @endforelse
             </div>

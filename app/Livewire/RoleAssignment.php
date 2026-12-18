@@ -82,6 +82,7 @@ class RoleAssignment extends Component
         return $this->redirectRoute('employees', navigate: true);
     }
 
+    #[\App\Support\RequiresPermission('role_assignments.update')]
     public function save(): void
     {
         $companyId = auth()->user()->company_id;

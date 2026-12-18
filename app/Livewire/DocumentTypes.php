@@ -45,10 +45,12 @@ class DocumentTypes extends Component
         $this->showModal = false;
     }
 
+    #[\App\Support\RequiresPermission('document_types.create', 'document_types.update')]
     public function save(): void
     {
         $companyId = auth()->user()->company_id;
         $editing = $this->editingId ? DocumentCategory::findOrFail($this->editingId) : null;
+        abort_unless(auth()->user()->can($editing ? 'document_types.update' : 'document_types.create'), 403);
 
         $this->validate([
             'name' => [
@@ -76,6 +78,7 @@ class DocumentTypes extends Component
         session()->flash('status', 'Document type saved.');
     }
 
+    #[\App\Support\RequiresPermission('document_types.delete')]
     public function delete(int $id): void
     {
         $category = DocumentCategory::findOrFail($id);

@@ -19,10 +19,7 @@ class DatabaseSeeder extends Seeder
     {
         $company = Company::firstOrCreate(['code' => 'DEMO'], ['name' => 'Demo Company']);
 
-        $admin = Role::withoutGlobalScopes()->firstOrCreate(
-            ['company_id' => $company->id, 'name' => 'Admin'],
-            ['is_system' => true, 'permissions' => array_keys(config('permissions'))]
-        );
+        $admin = Role::ensureDefaults($company->id);
 
         User::firstOrCreate(['email' => 'admin@example.com'], [
             'name' => 'Demo Admin',
@@ -31,17 +28,14 @@ class DatabaseSeeder extends Seeder
             'role_id' => $admin->id,
         ]);
 
-        $employeeRole = Role::withoutGlobalScopes()->firstOrCreate(
-            ['company_id' => $company->id, 'name' => 'Employee'],
-            ['is_system' => false, 'permissions' => ['profile.self']]
-        );
+        $employeeRole = Role::withoutGlobalScopes()->where('company_id', $company->id)->where('slug', 'employee')->first();
 
         $admin_user = User::where('email', 'admin@example.com')->first();
         // No sample notifications: every real notification links to the item it is about.
 
         if (! \App\Models\AuditLog::withoutGlobalScopes()->where('company_id', $company->id)->exists()) {
             foreach ([
-                ['Role created', 'Role', 'Employee', ['permissions added' => ['profile.self']], 6],
+                ['Role created', 'Role', 'Employee', ['permissions added' => ['profile.update', 'directory.view']], 6],
                 ['Company settings updated', 'Company', $company->name, ['theme_primary' => ['from' => '#2563eb', 'to' => '#3b6fe0']], 4],
                 ['Profile submission', 'Employee', 'Nusrat Jahan', ['status' => ['from' => 'Draft', 'to' => 'Submitted']], 2],
             ] as [$event, $type, $label, $changes, $daysAgo]) {
@@ -149,5 +143,8 @@ class DatabaseSeeder extends Seeder
                 ],
             ]);
         }
+
+        // One demo account per role (Admin, Line Manager), on top of the Super Admin and Employee above.
+        $this->call(DemoRolesSeeder::class);
     }
 }

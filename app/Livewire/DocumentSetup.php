@@ -57,10 +57,12 @@ class DocumentSetup extends Component
         $this->showModal = false;
     }
 
+    #[\App\Support\RequiresPermission('document_setup.create', 'document_setup.update')]
     public function save(): void
     {
         $companyId = auth()->user()->company_id;
         $editing = $this->editingId ? EmployeeDocumentType::findOrFail($this->editingId) : null;
+        abort_unless(auth()->user()->can($editing ? 'document_setup.update' : 'document_setup.create'), 403);
 
         $this->validate([
             'name' => ['required', 'string', 'max:100', Rule::unique('employee_document_types', 'name')->where('company_id', $companyId)->ignore($editing?->id)],
@@ -87,6 +89,7 @@ class DocumentSetup extends Component
         session()->flash('status', $editing ? 'Document updated.' : 'Document added. Set who must upload it on Document requirements.');
     }
 
+    #[\App\Support\RequiresPermission('document_setup.delete')]
     public function delete(int $id): void
     {
         $type = EmployeeDocumentType::findOrFail($id);
@@ -107,6 +110,7 @@ class DocumentSetup extends Component
         session()->flash('status', 'Document deleted.');
     }
 
+    #[\App\Support\RequiresPermission('document_setup.update')]
     public function move(int $id, int $step): void
     {
         $types = EmployeeDocumentType::orderBy('sort')->orderBy('name')->get()->values();

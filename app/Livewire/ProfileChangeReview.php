@@ -44,7 +44,7 @@ class ProfileChangeReview extends Component
     /** Toggle every still-pending key of one request between selected and cleared. */
     public function toggleRequestAll(int $requestId): void
     {
-        $request = ProfileChangeRequest::findOrFail($requestId);
+        $request = self::reviewable()->findOrFail($requestId);
         $pendingKeys = collect($request->changes)->where('decision', 'pending')->pluck('key')->all();
         $current = $this->selected[$requestId] ?? [];
 
@@ -57,7 +57,7 @@ class ProfileChangeReview extends Component
     public function toggleSelectAllAcrossEmployees(): void
     {
         $allSelected = $this->allAcrossSelected();
-        $requests = ProfileChangeRequest::where('status', 'pending')->get();
+        $requests = self::reviewable()->where('status', 'pending')->get();
 
         foreach ($requests as $request) {
             $pendingKeys = collect($request->changes)->where('decision', 'pending')->pluck('key')->all();
@@ -80,6 +80,7 @@ class ProfileChangeReview extends Component
         unset($this->rejecting[$requestId], $this->comment[$requestId]);
     }
 
+    #[\App\Support\RequiresPermission('profile_changes.approve')]
     public function decide(int $requestId, string $decision): void
     {
         abort_unless(in_array($decision, ['approved', 'rejected'], true), 422);
@@ -105,6 +106,7 @@ class ProfileChangeReview extends Component
     }
 
     /** The top bar's "Approve All Selected": approves every selection that isn't mid-rejection. */
+    #[\App\Support\RequiresPermission('profile_changes.approve')]
     public function approveAllSelected(): void
     {
         foreach ($this->selected as $requestId => $keys) {
@@ -119,7 +121,7 @@ class ProfileChangeReview extends Component
 
     private function apply(int $requestId, string $decision, array $keys, string $comment): void
     {
-        $request = ProfileChangeRequest::with('employee.user')->findOrFail($requestId);
+        $request = self::reviewable()->with('employee.user')->findOrFail($requestId);
         $changes = $request->changes;
         $profile = $request->employee->profileRecord();
         $data = $profile->data ?? [];
@@ -197,7 +199,7 @@ class ProfileChangeReview extends Component
 
     private function allAcrossSelected(): bool
     {
-        return ProfileChangeRequest::where('status', 'pending')->get()->every(function ($request) {
+        return self::reviewable()->where('status', 'pending')->get()->every(function ($request) {
             $pendingKeys = collect($request->changes)->where('decision', 'pending')->pluck('key')->all();
             $current = $this->selected[$request->id] ?? [];
 
@@ -205,13 +207,26 @@ class ProfileChangeReview extends Component
         });
     }
 
+    /**
+     * Requests this reviewer may see: employees inside their scope, never their own
+     * (a person's own requests are on their profile, and nobody approves their own).
+     */
+    public static function reviewable(?\App\Models\User $user = null): \Illuminate\Database\Eloquent\Builder
+    {
+        $user ??= auth()->user();
+        $employees = \App\Support\Access::limit(\App\Models\Employee::query(), $user, 'profile_changes')
+            ->where(fn ($q) => $q->whereNull('user_id')->orWhere('user_id', '!=', $user->id))->select('id');
+
+        return ProfileChangeRequest::query()->whereIn('employee_id', $employees);
+    }
+
     public function render()
     {
         $counts = [
-            'pending' => ProfileChangeRequest::where('status', 'pending')->count(),
-            'approved' => ProfileChangeRequest::where('status', 'approved')->count(),
-            'partial' => ProfileChangeRequest::where('status', 'partial')->count(),
-            'rejected' => ProfileChangeRequest::where('status', 'rejected')->count(),
+            'pending' => self::reviewable()->where('status', 'pending')->count(),
+            'approved' => self::reviewable()->where('status', 'approved')->count(),
+            'partial' => self::reviewable()->where('status', 'partial')->count(),
+            'rejected' => self::reviewable()->where('status', 'rejected')->count(),
         ];
 
         $statuses = match ($this->tab) {
@@ -221,7 +236,7 @@ class ProfileChangeReview extends Component
             default => ['pending'],
         };
 
-        $requests = ProfileChangeRequest::with('employee')
+        $requests = self::reviewable()->with('employee')
             ->whereIn('status', $statuses)
             ->orderByRaw("status = 'pending' desc")
             ->latest()

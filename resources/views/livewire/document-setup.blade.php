@@ -5,7 +5,7 @@
 <div>
     <x-page-header title="Document Setup" subtitle="The documents employees can be asked to upload on the Documents tab of their profile." :crumbs="['Master Data Setup', 'Document', 'Document setup']">
         <a href="{{ route('document-requirements') }}" wire:navigate class="btn">Document requirements →</a>
-        <button type="button" wire:click="openModal" class="btn-primary">+ Add Document</button>
+        @can('document_setup.create')<button type="button" wire:click="openModal" class="btn-primary">+ Add Document</button>@endcan
     </x-page-header>
 
     @if (session('status'))
@@ -55,8 +55,8 @@
                         <tr wire:key="edt-{{ $type->id }}">
                             <td class="px-4 py-3">
                                 <div class="flex flex-col">
-                                    <button type="button" wire:click="move({{ $type->id }}, -1)" @disabled($loop->first) class="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30" aria-label="Move {{ $type->name }} up">▲</button>
-                                    <button type="button" wire:click="move({{ $type->id }}, 1)" @disabled($loop->last) class="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30" aria-label="Move {{ $type->name }} down">▼</button>
+                                    @can('document_setup.update')<button type="button" wire:click="move({{ $type->id }}, -1)" @disabled($loop->first) class="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30" aria-label="Move {{ $type->name }} up">▲</button>@endcan
+                                    @can('document_setup.update')<button type="button" wire:click="move({{ $type->id }}, 1)" @disabled($loop->last) class="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30" aria-label="Move {{ $type->name }} down">▼</button>@endcan
                                 </div>
                             </td>
                             <td class="px-4 py-3">
@@ -78,13 +78,13 @@
                             </td>
                             <td class="px-4 py-3">
                                 <div class="flex justify-end gap-1">
-                                    <button type="button" wire:click="openModal({{ $type->id }})" class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" title="Edit" aria-label="Edit {{ $type->name }}">
+                                    @can('document_setup.update')<button type="button" wire:click="openModal({{ $type->id }})" class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" title="Edit" aria-label="Edit {{ $type->name }}">
                                         <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="{{ $edit }}"/></svg>
-                                    </button>
+                                    </button>@endcan
                                     @unless ($type->is_system)
-                                        <button type="button" wire:click="delete({{ $type->id }})" wire:confirm="Delete {{ $type->name }}? Its requirement rules are deleted too." class="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600" title="Delete" aria-label="Delete {{ $type->name }}">
+                                        @can('document_setup.delete')<button type="button" wire:click="delete({{ $type->id }})" wire:confirm="Delete {{ $type->name }}? Its requirement rules are deleted too." class="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600" title="Delete" aria-label="Delete {{ $type->name }}">
                                             <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="{{ $trash }}"/></svg>
-                                        </button>
+                                        </button>@endcan
                                     @endunless
                                 </div>
                             </td>

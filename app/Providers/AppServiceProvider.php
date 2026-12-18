@@ -32,8 +32,20 @@ class AppServiceProvider extends ServiceProvider
             ]);
         });
 
-        foreach (array_keys(config('permissions')) as $permission) {
+        foreach (\App\Support\Access::keys() as $permission) {
             Gate::define($permission, fn (User $user) => $user->hasPermission($permission));
         }
+
+        // Livewire actions marked #[RequiresPermission(...)] are refused unless the user holds one of the keys,
+        // so a role that may only view a page cannot post its buttons' actions either.
+        \Livewire\on('call', function ($component, $method) {
+            if (! method_exists($component, $method)) {
+                return;
+            }
+            foreach ((new \ReflectionMethod($component, $method))->getAttributes(\App\Support\RequiresPermission::class) as $attribute) {
+                $keys = $attribute->newInstance()->keys;
+                abort_unless(collect($keys)->contains(fn ($k) => auth()->user()?->can($k)), 403);
+            }
+        });
     }
 }

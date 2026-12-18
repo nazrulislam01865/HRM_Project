@@ -37,12 +37,12 @@
     <td class="td stack-actions">
         <div class="flex items-center justify-end gap-1">
             @if ($state === 'declined')
-                <a href="{{ route('documents.respond', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn-primary whitespace-nowrap px-2.5 py-1 text-xs" title="Reply, revise or withdraw">Respond</a>
+                @can('tracking.update')<a href="{{ route('documents.respond', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn-primary whitespace-nowrap px-2.5 py-1 text-xs" title="Reply, revise or withdraw">Respond</a>@endcan
                 <a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn px-2.5 py-1 text-xs">View</a>
             @elseif (in_array($state, ['pending', 'overdue'], true))
-                <button type="button" wire:click="remind({{ $doc->id }})" class="btn whitespace-nowrap px-2.5 py-1 text-xs">Remind</button>
+                @can('tracking.update')<button type="button" wire:click="remind({{ $doc->id }})" class="btn whitespace-nowrap px-2.5 py-1 text-xs">Remind</button>@endcan
                 @if ($state === 'overdue')
-                    <button type="button" wire:click="extend({{ $doc->id }})" class="btn px-2.5 py-1 text-xs" title="Move the deadline 7 days later">Extend</button>
+                    @can('tracking.update')<button type="button" wire:click="extend({{ $doc->id }})" class="btn px-2.5 py-1 text-xs" title="Move the deadline 7 days later">Extend</button>@else<a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn px-2.5 py-1 text-xs">View</a>@endcan
                 @else
                     <a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn px-2.5 py-1 text-xs">View</a>
                 @endif
@@ -52,26 +52,26 @@
             @elseif ($state === 'scheduled' && $doc->waitingFor() === 'login')
                 <a href="{{ route('employees.show', $doc->employee_id) }}" wire:navigate class="btn whitespace-nowrap px-2.5 py-1 text-xs" title="Invite them to the portal from their profile">Invite employee</a>
             @elseif ($state === 'scheduled')
-                <a href="{{ route('documents.assign', ['draft' => $doc->id]) }}" wire:navigate data-loading-toast="Loading…" class="btn whitespace-nowrap px-2.5 py-1 text-xs" title="Fill in the missing details yourself and send it now">Send now</a>
+                @can('assign.create')<a href="{{ route('documents.assign', ['draft' => $doc->id]) }}" wire:navigate data-loading-toast="Loading…" class="btn whitespace-nowrap px-2.5 py-1 text-xs" title="Fill in the missing details yourself and send it now">Send now</a>@endcan
             @elseif ($state === 'draft')
-                <a href="{{ route('documents.assign', ['draft' => $doc->id]) }}" wire:navigate data-loading-toast="Loading draft…" class="btn-primary whitespace-nowrap px-2.5 py-1 text-xs">Continue &amp; send</a>
+                @can('assign.create')<a href="{{ route('documents.assign', ['draft' => $doc->id]) }}" wire:navigate data-loading-toast="Loading draft…" class="btn-primary whitespace-nowrap px-2.5 py-1 text-xs">Continue &amp; send</a>@endcan
             @endif
             <x-actions-menu :label="'More actions for '.$doc->title">
                 @if (in_array($state, ['pending', 'overdue', 'declined'], true))
                     <a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate role="menuitem" tabindex="-1" class="menu-item">View document</a>
-                    <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="extend({{ $doc->id }})">Extend deadline 7 days</button>
+                    @can('tracking.update')<button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="extend({{ $doc->id }})">Extend deadline 7 days</button>@endcan
                     <a href="{{ route('employee-documents.download', $doc) }}" role="menuitem" tabindex="-1" class="menu-item">Download PDF</a>
                     @if (in_array($state, ['pending', 'overdue'], true))
-                        <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="moveToDraft({{ $doc->id }})" wire:confirm="Move “{{ $doc->title }}” back to Drafts? The employee is told it is being updated and won't see it until you send it again.">Move to draft</button>
+                        @can('tracking.update')<button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="moveToDraft({{ $doc->id }})" wire:confirm="Move “{{ $doc->title }}” back to Drafts? The employee is told it is being updated and won't see it until you send it again.">Move to draft</button>@endcan
                     @endif
-                    <button type="button" role="menuitem" tabindex="-1" class="menu-item text-red-600" wire:click="revoke({{ $doc->id }})" wire:confirm="Revoke “{{ $doc->title }}”? The employee will no longer see it.">Revoke</button>
+                    @can('tracking.update')<button type="button" role="menuitem" tabindex="-1" class="menu-item text-red-600" wire:click="revoke({{ $doc->id }})" wire:confirm="Revoke “{{ $doc->title }}”? The employee will no longer see it.">Revoke</button>@endcan
                 @elseif ($state === 'completed')
                     <a href="{{ route('employees.show', ['employee' => $doc->employee_id, 'tab' => 'hrdocs', 'from' => 'tracking']) }}" wire:navigate role="menuitem" tabindex="-1" class="menu-item">Open employee record</a>
                 @else
                     @if ($state === 'revoked' && $doc->hr_document_id)
-                        <a href="{{ route('documents.assign', ['template' => $doc->hr_document_id, 'employee' => $doc->employee_id]) }}" wire:navigate role="menuitem" tabindex="-1" class="menu-item">Assign again</a>
+                        @can('assign.create')<a href="{{ route('documents.assign', ['template' => $doc->hr_document_id, 'employee' => $doc->employee_id]) }}" wire:navigate role="menuitem" tabindex="-1" class="menu-item">Assign again</a>@endcan
                     @endif
-                    <button type="button" role="menuitem" tabindex="-1" class="menu-item text-red-600" wire:click="deleteDraft({{ $doc->id }})" wire:confirm="Remove this {{ $state }} assignment?">Remove</button>
+                    @can('tracking.delete')<button type="button" role="menuitem" tabindex="-1" class="menu-item text-red-600" wire:click="deleteDraft({{ $doc->id }})" wire:confirm="Remove this {{ $state }} assignment?">Remove</button>@endcan
                 @endif
             </x-actions-menu>
         </div>

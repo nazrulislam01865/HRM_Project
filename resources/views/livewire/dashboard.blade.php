@@ -29,14 +29,16 @@
     {{-- HR / manager numbers: only for people whose role allows them --}}
     @if ($employees !== null || $awaitingReview !== null || $unsigned !== null)
         <div class="mb-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            @if ($employees !== null)
+            @if ($teamSize > 0 && $employees !== null)
+                <a href="{{ route('employees', ['team' => 1]) }}" wire:navigate class="card block hover:border-brand"><p class="text-sm text-slate-500">My team</p><p class="text-3xl font-bold">{{ $teamSize }}</p></a>
+            @elseif ($employees !== null)
                 <a href="{{ route('employees') }}" wire:navigate class="card block hover:border-brand"><p class="text-sm text-slate-500">Employees</p><p class="text-3xl font-bold">{{ $employees }}</p></a>
             @endif
             @if ($awaitingReview !== null)
-                <a href="{{ route('profile-changes') }}" wire:navigate class="card block hover:border-brand"><p class="text-sm text-slate-500">Profile changes awaiting review</p><p class="text-3xl font-bold">{{ $awaitingReview }}</p></a>
+                <a href="{{ route('profile-changes') }}" wire:navigate class="card block hover:border-brand"><p class="text-sm text-slate-500">{{ $decides ? 'Profile changes awaiting review' : 'Team profile changes with HR' }}</p><p class="text-3xl font-bold">{{ $awaitingReview }}</p></a>
             @endif
             @if ($unsigned !== null)
-                <a href="{{ route('documents') }}" wire:navigate class="card block hover:border-brand"><p class="text-sm text-slate-500">Documents awaiting signature</p><p class="text-3xl font-bold">{{ $unsigned }}</p></a>
+                <a href="{{ auth()->user()->can('templates.view') ? route('documents') : route('documents.tracking') }}" wire:navigate class="card block hover:border-brand"><p class="text-sm text-slate-500">{{ $teamDocs ? 'Team documents awaiting signature' : 'Documents awaiting signature' }}</p><p class="text-3xl font-bold">{{ $unsigned }}</p></a>
             @endif
         </div>
     @endif

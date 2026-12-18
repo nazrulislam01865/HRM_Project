@@ -31,6 +31,7 @@ class Imports extends Component
         }, 'employee-import-template.csv', ['Content-Type' => 'text/csv']);
     }
 
+    #[\App\Support\RequiresPermission('imports.create')]
     public function upload(): void
     {
         $this->validate(['file' => ['required', 'file', 'mimes:csv,txt', 'max:2048']], ['file.max' => 'The file must be 2 MB or smaller.']);
@@ -114,6 +115,7 @@ class Imports extends Component
         $this->batchId = ImportBatch::findOrFail($id)->id;
     }
 
+    #[\App\Support\RequiresPermission('imports.create')]
     public function cancel(int $id): void
     {
         $batch = ImportBatch::where('status', 'preview')->findOrFail($id);
@@ -122,6 +124,7 @@ class Imports extends Component
     }
 
     /** Import only the valid rows; rows with errors are skipped and stay listed in the batch. */
+    #[\App\Support\RequiresPermission('imports.create')]
     public function confirm(int $id): void
     {
         $batch = ImportBatch::where('status', 'preview')->findOrFail($id);

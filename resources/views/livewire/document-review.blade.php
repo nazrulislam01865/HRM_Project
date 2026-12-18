@@ -123,7 +123,7 @@
                         @if ($state === 'declined')
                             <p class="font-semibold text-purple-700">{{ $doc->responseLabel() }} since {{ $doc->declined_at->format('j M Y') }}</p>
                             <p class="mt-1">The employee is waiting for HR.</p>
-                            @can('documents.manage')
+                            @can('tracking.update')
                                 <a href="{{ route('documents.respond', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn-primary mt-3">Respond to employee</a>
                             @endcan
                         @elseif ($state === 'scheduled')

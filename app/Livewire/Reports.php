@@ -55,6 +55,7 @@ class Reports extends Component
         };
     }
 
+    #[\App\Support\RequiresPermission('reports.export')]
     public function export()
     {
         [$headings, $rows] = $this->build();

@@ -37,12 +37,29 @@ class User extends Authenticatable
 
     public function hasPermission(string $permission): bool
     {
-        // The built-in Admin role always has every permission, including ones added in later releases.
-        if ($this->role?->is_system) {
-            return array_key_exists($permission, config('permissions'));
+        // Super Admin (the system role) always has every key, including ones added in later releases.
+        if ($this->isSuperAdmin()) {
+            return in_array($permission, \App\Support\Access::keys(), true);
         }
 
         return in_array($permission, $this->role?->permissions ?? [], true);
+    }
+
+    public function isSuperAdmin(): bool
+    {
+        return (bool) $this->role?->is_system;
+    }
+
+    /** Higher rank manages lower rank: Super Admin 100, Admin 50, Employee 10. */
+    public function rank(): int
+    {
+        return $this->isSuperAdmin() ? 100 : (int) ($this->role?->rank ?? 0);
+    }
+
+    /** How far this user reaches on a scoped branch: own, team, department or all. */
+    public function scopeFor(string $branch): string
+    {
+        return $this->role?->scopeFor($branch) ?? 'own';
     }
 
     /** Every user in the company whose role grants $permission (system roles always qualify). */

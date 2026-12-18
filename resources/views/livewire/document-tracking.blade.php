@@ -1,14 +1,16 @@
 <div>
     <x-page-header :title="'Assignments & Tracking'" subtitle="Monitor the status of assigned documents, follow up with pending signers, and view completed agreements."
                    :crumbs="['Employee Onboarding & Profile', 'HR Document Library', 'Assignments & Tracking']">
+        @can('assign.create')
         <a href="{{ route('documents.assign') }}" wire:navigate class="btn-primary">
             <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
             Assign New Document
         </a>
-        <button type="button" wire:click="export" class="btn">
+        @endcan
+        @can('tracking.export')<button type="button" wire:click="export" class="btn">
             <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0l-4-4m4 4l4-4M4 20h16"/></svg>
             Export CSV Report
-        </button>
+        </button>@endcan
         <x-back-button :back="$back" />
     </x-page-header>
 
@@ -89,7 +91,7 @@
                         <button type="button" wire:click="collapseAll" class="rounded px-1.5 py-0.5 font-medium text-brand hover:bg-blue-50">Collapse all</button>
                     </span>
                 @endif
-                @if ($tab !== 'drafts' && $tab !== 'completed')
+                @if ($tab !== 'drafts' && $tab !== 'completed' && auth()->user()->can('tracking.update'))
                     <button type="button" wire:click="bulkRemind" wire:confirm="Send a reminder for every unsigned document in this view?" class="btn h-9 py-1.5">
                         <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0L3.32 8.91a2.25 2.25 0 01-1.07-1.916V6.75"/></svg>
                         Send Bulk Reminders
@@ -167,11 +169,11 @@
                                 <td class="td stack-actions">
                                     <div class="flex items-center justify-end gap-1">
                                         @if ($waiting)
-                                            <button type="button" wire:click="remindEmployee({{ $employee->id }})" class="btn whitespace-nowrap px-2.5 py-1 text-xs" title="Remind about {{ $waiting }} unsigned {{ Str::plural('document', $waiting) }}">Remind{{ $waiting > 1 ? ' all' : '' }}</button>
+                                            @can('tracking.update')<button type="button" wire:click="remindEmployee({{ $employee->id }})" class="btn whitespace-nowrap px-2.5 py-1 text-xs" title="Remind about {{ $waiting }} unsigned {{ Str::plural('document', $waiting) }}">Remind{{ $waiting > 1 ? ' all' : '' }}</button>@endcan
                                         @endif
                                         <button type="button" wire:click="toggle({{ $employee->id }})" class="btn whitespace-nowrap px-2.5 py-1 text-xs">{{ $open ? 'Hide' : 'View ('.$docs->count().')' }}</button>
                                         <x-actions-menu :label="'More actions for '.$employee->display_name">
-                                            <a href="{{ route('documents.assign', ['employee' => $employee->id]) }}" wire:navigate role="menuitem" tabindex="-1" class="menu-item">Assign another document</a>
+                                            @can('assign.create')<a href="{{ route('documents.assign', ['employee' => $employee->id]) }}" wire:navigate role="menuitem" tabindex="-1" class="menu-item">Assign another document</a>@endcan
                                             <a href="{{ route('employees.show', ['employee' => $employee->id, 'tab' => 'hrdocs', 'from' => 'tracking']) }}" wire:navigate role="menuitem" tabindex="-1" class="menu-item">Open HR documents</a>
                                         </x-actions-menu>
                                     </div>

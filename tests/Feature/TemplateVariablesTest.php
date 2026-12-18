@@ -69,11 +69,14 @@ test('the directory lists the newest employee first and can sort by when they we
         ->set('sort', 'oldest')->assertSeeInOrder(['Older Person', 'Newest Person']);
 });
 
-test('HR keeps its own sidebar; the my-profile menu is for employees', function () {
+test('anyone with an employee record gets their own profile menus next to what their role allows', function () {
     $company = Company::create(['name' => 'A', 'code' => 'A']);
-    $hr = makeUser($company, ['employees.view', 'employees.manage']);
+    $hr = makeUser($company, ['employees.view', 'employees.manage', 'profile.self']);
     employeeFor($hr, $company);
-    $this->actingAs($hr)->get('/employees')->assertOk()->assertDontSee('Edit my profile')->assertSee('Employee directory');
+    $this->actingAs($hr)->get('/employees')->assertOk()->assertSee('Edit my profile')->assertSee('Employee directory')->assertSee('Add employee')
+        ->assertDontSee('Audit log');
+    $noRecord = makeUser($company, ['employees.view']);
+    $this->actingAs($noRecord)->get('/employees')->assertOk()->assertDontSee('Edit my profile');
 });
 
 test('the template footer is designed in the builder and printed in the Word file and the PDF', function () {
@@ -249,4 +252,23 @@ test('without a login nothing is sent: documents wait for the portal invite, the
         ->and(App\Models\EmployeeDocument::where('title', 'Handbook')->value('status'))->toBe('sent')
         ->and(App\Models\EmployeeDocument::where('title', 'NDA')->first()->stateLabel())->toBe('Waiting for profile');
     Illuminate\Support\Facades\Mail::assertSent(App\Mail\EmployeeInvited::class);
+});
+test('an employee sees only the menus their role allows; the address copy button fills the permanent address', function () {
+    [$company] = companyWithStructure();
+    $me = makeUser($company, ['profile.update', 'directory.view']);
+    $employee = employeeFor($me, $company, 'EMP-5');
+
+    $html = test()->actingAs($me)->get(route('dashboard'))->assertOk()->getContent();
+    foreach (['Employee directory', 'Edit my profile', 'My HR documents'] as $label) {
+        expect($html)->toContain($label);
+    }
+    foreach (['Add employee', 'HR Document Library', 'Departments &amp; positions', 'Audit log', 'aria-disabled="true"'] as $label) {
+        expect($html)->not->toContain($label);
+    }
+
+    expect(config('profile.sections.Personal Information') ?? array_merge(...array_values(config('profile.sections'))))->not->toHaveKey('local_name');
+
+    Livewire::test(App\Livewire\ProfileEdit::class, ['employee' => $employee])
+        ->set('data.present_street', '1 Lake Rd')->set('data.present_city', 'Dhaka')->set('data.present_country', 'Bangladesh')->set('data.perm_street', 'old')
+        ->call('copyPresentAddress')->assertSet('data.perm_street', '1 Lake Rd')->assertSet('data.perm_city', 'Dhaka')->assertSet('data.perm_country', 'Bangladesh');
 });

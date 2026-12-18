@@ -53,7 +53,14 @@
         @if ($tab === 'personal')
             @foreach ($sections as $title => $fields)
                 <section class="card mb-4">
+                    @if ($title === 'Permanent Address')
+                        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                            <h3 class="font-semibold text-slate-900">{{ $title }}</h3>
+                            <button type="button" wire:click="copyPresentAddress" wire:loading.attr="disabled" wire:target="copyPresentAddress" class="btn px-3 py-1.5 text-sm">Same as present address</button>
+                        </div>
+                    @else
                     <h3 class="border-b border-slate-100 pb-3 font-semibold text-slate-900">{{ $title }}</h3>
+                    @endif
                     <div class="divide-y divide-slate-100">
                         @foreach ($fields as $key => [$label, $required, $type])
                             <div class="{{ $row }}">

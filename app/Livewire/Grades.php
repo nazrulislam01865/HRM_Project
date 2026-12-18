@@ -49,11 +49,13 @@ class Grades extends Component
         $this->showModal = false;
     }
 
+    #[\App\Support\RequiresPermission('grades.create', 'grades.update')]
     public function addGrade(): void
     {
         $this->save(keepOpen: false);
     }
 
+    #[\App\Support\RequiresPermission('grades.create')]
     public function addGradeAndAddAnother(): void
     {
         $this->save(keepOpen: true);
@@ -63,6 +65,7 @@ class Grades extends Component
     {
         $companyId = auth()->user()->company_id;
         $editing = $this->editingId ? Grade::findOrFail($this->editingId) : null;
+        abort_unless(auth()->user()->can($editing ? 'grades.update' : 'grades.create'), 403);
 
         $this->validate([
             'gradeName' => [
@@ -105,6 +108,7 @@ class Grades extends Component
         session()->flash('status', 'Grade saved.');
     }
 
+    #[\App\Support\RequiresPermission('grades.delete')]
     public function delete(int $id): void
     {
         $grade = Grade::withCount(['positions', 'employees'])->findOrFail($id);

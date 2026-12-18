@@ -1,5 +1,6 @@
 <div>
-    <x-page-header title="Review Profile Changes" :crumbs="['Onboarding & Profile', 'Profile correction requests']">
+    @php $canDecide = auth()->user()->can('profile_changes.approve'); @endphp
+    <x-page-header :title="$canDecide ? 'Review Profile Changes' : 'Team Profile Changes'" :crumbs="['Onboarding & Profile', 'Profile correction requests']">
         <a href="{{ route('employees') }}" wire:navigate class="text-sm text-[var(--brand)]">Employee Directory</a>
     </x-page-header>
 
@@ -16,6 +17,9 @@
                     @endforeach
                 </div>
             </div>
+            @if (! $canDecide)
+                <p class="max-w-md text-sm text-slate-500">Changes your team has asked for. HR reviews and decides them; you are kept informed.</p>
+            @else
             <div class="flex flex-wrap items-center gap-3">
                 <label class="flex items-center gap-2 text-sm">
                     <input type="checkbox" wire:click="toggleSelectAllAcrossEmployees" @checked($allAcrossSelected)>
@@ -26,6 +30,7 @@
                 </button>
                 <button class="btn opacity-50" disabled title="Each employee's rejection needs its own comment — reject from their card below.">Reject Selected</button>
             </div>
+            @endif
         </div>
 
         @forelse ($requests as $request)
@@ -58,7 +63,7 @@
                                 <th class="th">Requested</th>
                                 <th class="th">Decision</th>
                                 <th class="th text-right">
-                                    @if ($pendingKeys !== [])
+                                    @if ($canDecide && $pendingKeys !== [])
                                         <label class="inline-flex items-center gap-1.5 font-normal">
                                             <input type="checkbox" wire:click="toggleRequestAll({{ $request->id }})"
                                                    @checked(count(array_intersect($pendingKeys, $picked)) === count($pendingKeys))>
@@ -83,7 +88,8 @@
                                     <td class="td">{{ $change['requested'] ?: '—' }}</td>
                                     <td class="td"><span class="badge {{ $rowBadge }} capitalize">{{ $change['decision'] }}</span></td>
                                     <td class="td text-right">
-                                        @if ($change['decision'] === 'pending')
+                                        @if (! $canDecide)
+                                        @elseif ($change['decision'] === 'pending')
                                             <input type="checkbox" wire:model="selected.{{ $request->id }}" value="{{ $change['key'] }}">
                                         @else
                                             <svg class="ml-auto h-4 w-4 text-slate-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -112,10 +118,11 @@
 
                 <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
                     <p class="text-sm text-slate-500">
-                        {{ count($picked) }} of {{ count($pendingKeys) }} pending changes selected
+                        @if ($canDecide){{ count($picked) }} of {{ count($pendingKeys) }} pending changes selected @else {{ count($pendingKeys) }} pending @endif
                         @if ($request->decided_at) &middot; Decision date: {{ $request->decided_at->format('j M Y') }} @endif
                         &middot; <a href="{{ route('employees.show', ['employee' => $request->employee_id, 'from' => 'approvals']) }}" wire:navigate class="text-[var(--brand)]">See employee profile and history</a>
                     </p>
+                    @if ($canDecide)
                     <div class="flex gap-2">
                         @if ($isRejecting)
                             <button wire:click="cancelReject({{ $request->id }})" class="btn">Cancel</button>
@@ -127,6 +134,7 @@
                             <button wire:click="startReject({{ $request->id }})" class="btn disabled:opacity-50" @disabled($picked === [])>Reject Selected ({{ count($picked) }})</button>
                         @endif
                     </div>
+                    @endif
                 </div>
             </section>
         @empty

@@ -9,16 +9,18 @@
 @endphp
 <div>
     <x-page-header title="Employee Directory" subtitle="Browse, filter, and manage your workforce across all locations" :crumbs="['Onboarding & Profile', 'Employee directory']">
-        @can('employees.manage')
+        @can('add_employee.create')
             <a href="{{ route('employees.create') }}" wire:navigate class="btn-primary">
                 <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                 Add Employee
             </a>
         @endcan
+        @can('directory.export')
         <button type="button" wire:click="export" class="btn">
             <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12m0 0l-4-4m4 4l4-4M4 20h16"/></svg>
             Export CSV
         </button>
+        @endcan
         <div class="flex overflow-hidden rounded-md border border-slate-300" role="group" aria-label="Layout">
             <button type="button" wire:click="setLayout('list')" title="List view" aria-label="List view" aria-pressed="{{ $layout === 'list' ? 'true' : 'false' }}"
                     @class(['flex h-9 w-10 items-center justify-center', 'bg-blue-50 text-[var(--brand)]' => $layout === 'list', 'bg-white text-slate-600 hover:bg-slate-50' => $layout !== 'list'])>
@@ -116,6 +118,12 @@
 
         <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
             <div class="flex flex-wrap gap-2" role="group" aria-label="Quick filters">
+                @if ($teamCount > 0 || $team)
+                    <button type="button" wire:click="toggleTeam" aria-pressed="{{ $team ? 'true' : 'false' }}" title="People who report to you"
+                            @class(['rounded-full border px-3 py-1 text-sm', 'border-[var(--brand)] bg-blue-50 font-medium text-[var(--brand)]' => $team, 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50' => ! $team])>
+                        My team ({{ $teamCount }})
+                    </button>
+                @endif
                 @foreach ($chips as $key => $label)
                     <button type="button" wire:click="setChip('{{ $key }}')" aria-pressed="{{ $chip === $key ? 'true' : 'false' }}"
                             @class(['rounded-full border px-3 py-1 text-sm', 'border-[var(--brand)] bg-blue-50 font-medium text-[var(--brand)]' => $chip === $key, 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50' => $chip !== $key])>
@@ -225,9 +233,13 @@
                                                 @can('update', $employee)
                                                     <a href="{{ route('employees.edit', $employee) }}" wire:navigate tabindex="-1" class="block px-3 py-2 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" role="menuitem">Edit employee</a>
                                                 @endcan
-                                                @can('employees.manage')
+                                                @can('work_details.update')
                                                     <a href="{{ route('employees.work', $employee) }}" wire:navigate tabindex="-1" class="block px-3 py-2 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" role="menuitem">Edit work details</a>
+                                                @endcan
+                                                @can('role_assignments.view')
                                                     <a href="{{ route('role-assignments', ['employee' => $employee->id]) }}" wire:navigate tabindex="-1" class="block px-3 py-2 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" role="menuitem">Role &amp; reporting</a>
+                                                @endcan
+                                                @can('onboarding.view')
                                                     <a href="{{ route('onboarding') }}" wire:navigate tabindex="-1" class="block px-3 py-2 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" role="menuitem">Open onboarding</a>
                                                 @endcan
                                                 <button type="button" tabindex="-1" x-on:click="copyText(@js($employee->work_email)); open = false" class="block w-full px-3 py-2 text-left hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" role="menuitem">Copy email</button>

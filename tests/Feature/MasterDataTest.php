@@ -72,18 +72,19 @@ test('master data is isolated per company', function () {
 
 test('custom roles can be created but system roles and used roles cannot be deleted', function () {
     $company = Company::create(['name' => 'A', 'code' => 'A']);
-    $user = makeUser($company, ['roles.manage']);
+    $user = makeUser($company, ['roles.manage', 'employees.view']);
     $this->actingAs($user);
 
-    Livewire::test(RoleManager::class)
-        ->set('name', 'Recruiter')->set('permissions', ['employees.view'])
+    Livewire::test(RoleManager::class)->call('startCreate')
+        ->set('name', 'Recruiter')->set('permissions', ['directory.view'])
         ->call('save')->assertHasNoErrors();
 
     $custom = Role::where('name', 'Recruiter')->first();
-    expect($custom->permissions)->toBe(['employees.view']);
+    expect($custom->permissions)->toBe(['directory.view'])->and($custom->rank)->toBe(20); // always below its creator
 
-    Livewire::test(RoleManager::class)->set('name', 'X')->set('permissions', ['bogus'])
-        ->call('save')->assertHasErrors('permissions.0');
+    // Unknown keys never reach the role.
+    Livewire::test(RoleManager::class)->call('startCreate')->set('name', 'X')->set('permissions', ['bogus'])->call('save')->assertHasNoErrors();
+    expect(Role::where('name', 'X')->first()->permissions)->toBe([]);
 
     User::factory()->create(['company_id' => $company->id, 'role_id' => $custom->id]);
     Livewire::test(RoleManager::class)->call('delete', $custom->id);

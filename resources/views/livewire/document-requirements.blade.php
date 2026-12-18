@@ -116,10 +116,10 @@
 
             <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-4">
                 <p class="text-xs text-slate-500">Mandatory documents must be uploaded before an employee can submit their profile. Profiles already submitted are not reopened.</p>
-                <button type="submit" class="btn-primary" wire:loading.attr="disabled" wire:target="save">
+                @can('document_requirements.update')<button type="submit" class="btn-primary" wire:loading.attr="disabled" wire:target="save">
                     <span wire:loading.remove wire:target="save">Save requirements</span>
                     <span wire:loading wire:target="save">Saving…</span>
-                </button>
+                </button>@endcan
             </div>
         </form>
     </div>

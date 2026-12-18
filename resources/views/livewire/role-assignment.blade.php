@@ -128,7 +128,7 @@
 
         <div class="mt-6 flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end">
             <button type="button" wire:click="cancel" class="btn">Cancel</button>
-            <button type="submit" class="btn-primary">Confirm &amp; Save Assignment</button>
+            @can('role_assignments.update')<button type="submit" class="btn-primary">Confirm &amp; Save Assignment</button>@endcan
         </div>
     </form>
 

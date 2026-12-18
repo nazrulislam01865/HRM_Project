@@ -36,12 +36,12 @@
             <button type="button" wire:click="clearFilters" class="btn">Clear filters</button>
         @endif
         <div class="flex flex-wrap gap-2 sm:ml-auto">
-            <button type="button" wire:click="openDepartment" class="btn-primary">+ Add Department</button>
-            <button type="button" wire:click="openPosition" class="btn-primary">+ Add Position</button>
-            <button type="button" wire:click="export" class="btn">
+            @can('org_structure.create')<button type="button" wire:click="openDepartment" class="btn-primary">+ Add Department</button>@endcan
+            @can('org_structure.create')<button type="button" wire:click="openPosition" class="btn-primary">+ Add Position</button>@endcan
+            @can('org_structure.export')<button type="button" wire:click="export" class="btn">
                 <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 4v12m0 0l-4-4m4 4l4-4"/></svg>
                 Export
-            </button>
+            </button>@endcan
         </div>
     </div>
 
@@ -87,15 +87,15 @@
                             </td>
                             <td class="px-4 py-3">
                                 <div class="flex justify-end gap-1">
-                                    <button type="button" wire:click="openPosition(null, {{ $department->id }})" class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" title="Add position to {{ $department->name }}" aria-label="Add position to {{ $department->name }}">
+                                    @can('org_structure.create')<button type="button" wire:click="openPosition(null, {{ $department->id }})" class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" title="Add position to {{ $department->name }}" aria-label="Add position to {{ $department->name }}">
                                         <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14"/></svg>
-                                    </button>
-                                    <button type="button" wire:click="openDepartment({{ $department->id }})" class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" title="Edit" aria-label="Edit {{ $department->name }}">
+                                    </button>@endcan
+                                    @can('org_structure.update')<button type="button" wire:click="openDepartment({{ $department->id }})" class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" title="Edit" aria-label="Edit {{ $department->name }}">
                                         <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/></svg>
-                                    </button>
-                                    <button type="button" wire:click="deleteDepartment({{ $department->id }})" wire:confirm="Delete {{ $department->name }}? This cannot be undone." class="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600" title="Delete" aria-label="Delete {{ $department->name }}">
+                                    </button>@endcan
+                                    @can('org_structure.delete')<button type="button" wire:click="deleteDepartment({{ $department->id }})" wire:confirm="Delete {{ $department->name }}? This cannot be undone." class="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600" title="Delete" aria-label="Delete {{ $department->name }}">
                                         <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0"/></svg>
-                                    </button>
+                                    </button>@endcan
                                 </div>
                             </td>
                         </tr>
@@ -121,12 +121,12 @@
                                     </td>
                                     <td class="px-4 py-2.5">
                                         <div class="flex justify-end gap-1">
-                                            <button type="button" wire:click="openPosition({{ $position->id }})" class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" title="Edit" aria-label="Edit {{ $position->name }}">
+                                            @can('org_structure.update')<button type="button" wire:click="openPosition({{ $position->id }})" class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" title="Edit" aria-label="Edit {{ $position->name }}">
                                                 <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/></svg>
-                                            </button>
-                                            <button type="button" wire:click="deletePosition({{ $position->id }})" wire:confirm="Delete {{ $position->name }}? This cannot be undone." class="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600" title="Delete" aria-label="Delete {{ $position->name }}">
+                                            </button>@endcan
+                                            @can('org_structure.delete')<button type="button" wire:click="deletePosition({{ $position->id }})" wire:confirm="Delete {{ $position->name }}? This cannot be undone." class="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600" title="Delete" aria-label="Delete {{ $position->name }}">
                                                 <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0"/></svg>
-                                            </button>
+                                            </button>@endcan
                                         </div>
                                     </td>
                                 </tr>

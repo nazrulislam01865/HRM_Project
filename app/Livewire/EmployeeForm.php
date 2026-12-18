@@ -108,7 +108,7 @@ class EmployeeForm extends Component
         }
         // Continue a saved draft: /employees/create?draft=3
         $id = (int) request()->query('draft');
-        if ($id && auth()->user()->can('employees.manage')) {
+        if ($id && auth()->user()->can('add_employee.create')) {
             $draft = \App\Models\EmployeeDraft::findOrFail($id);
             $this->draftId = $draft->id;
             foreach (self::DRAFT_FIELDS as $field) {
@@ -123,6 +123,7 @@ class EmployeeForm extends Component
     }
 
     /** Keep what has been typed so far, without checking it, so the employee can be finished later. */
+    #[\App\Support\RequiresPermission('add_employee.create')]
     public function saveDraft()
     {
         $this->resetErrorBag();
@@ -147,6 +148,7 @@ class EmployeeForm extends Component
         return $this->redirectRoute('employees.create', ['draft' => $draft->id], navigate: true);
     }
 
+    #[\App\Support\RequiresPermission('add_employee.create')]
     public function deleteDraft(int $id): void
     {
         $draft = \App\Models\EmployeeDraft::findOrFail($id);
@@ -295,6 +297,7 @@ class EmployeeForm extends Component
     }
 
     /** Open a ticked document to check its details, wording, due date and signing before the employee is added. */
+    #[\App\Support\RequiresPermission('add_employee.create')]
     public function reviewDocument(int $id): void
     {
         $template = HrDocument::assignable()->findOrFail($id);
@@ -335,6 +338,7 @@ class EmployeeForm extends Component
     }
 
     /** Keep what HR checked; the document is sent with these details when the employee is added. */
+    #[\App\Support\RequiresPermission('add_employee.create')]
     public function confirmReview(): void
     {
         $this->resetErrorBag();
@@ -375,9 +379,10 @@ class EmployeeForm extends Component
     }
 
     /** Save corrected work details of an existing employee. */
+    #[\App\Support\RequiresPermission('work_details.update')]
     public function update()
     {
-        abort_unless($this->editingId && auth()->user()->can('employees.manage'), 403);
+        abort_unless($this->editingId && auth()->user()->can('work_details.update'), 403);
         $employee = Employee::findOrFail($this->editingId);
         $this->workEmail = strtolower(trim($this->workEmail));
         $this->validate($this->workRules(), [], $this->workAttributes());
@@ -410,6 +415,7 @@ class EmployeeForm extends Component
         return $this->redirectRoute('employees.show', $employee, navigate: true);
     }
 
+    #[\App\Support\RequiresPermission('add_employee.create')]
     public function save()
     {
         abort_if($this->editingId, 403);

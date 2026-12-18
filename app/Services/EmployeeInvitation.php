@@ -25,7 +25,7 @@ class EmployeeInvitation
         $user = User::create([
             'name' => $employee->display_name, 'email' => $employee->work_email,
             'password' => $password, 'company_id' => $employee->company_id,
-            'role_id' => Role::where('company_id', $employee->company_id)->where('name', 'Employee')->value('id'),
+            'role_id' => Role::where('company_id', $employee->company_id)->where('slug', 'employee')->value('id'),
         ]);
         $employee->update(['user_id' => $user->id]);
         if (app()->isLocal() || in_array(config('mail.default'), ['log', 'array'], true)) {

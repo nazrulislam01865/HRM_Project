@@ -8,7 +8,7 @@
             <div><label class="label">Joined from</label><input type="date" wire:model.live="from" class="input"></div>
             <div><label class="label">Joined to</label><input type="date" wire:model.live="to" class="input"></div>
         </div>
-        <div class="mt-3 flex gap-2"><button wire:click="export" class="btn-primary">Export CSV</button><button onclick="window.print()" class="btn">Print</button></div>
+        <div class="mt-3 flex gap-2">@can('reports.export')<button wire:click="export" class="btn-primary">Export CSV</button>@endcan<button onclick="window.print()" class="btn">Print</button></div>
     </section>
 
     <section class="card overflow-x-auto p-0">

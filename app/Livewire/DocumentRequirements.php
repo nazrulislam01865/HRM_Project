@@ -73,6 +73,7 @@ class DocumentRequirements extends Component
         }
     }
 
+    #[\App\Support\RequiresPermission('document_requirements.update')]
     public function setAll(string $level): void
     {
         foreach ($this->levels as $id => $_) {
@@ -80,6 +81,7 @@ class DocumentRequirements extends Component
         }
     }
 
+    #[\App\Support\RequiresPermission('document_requirements.update')]
     public function save(): void
     {
         [$type, $id] = $this->parseScope($this->scope) ?? abort(404);

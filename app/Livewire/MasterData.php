@@ -93,11 +93,13 @@ class MasterData extends Component
         $this->showDepartmentModal = false;
     }
 
+    #[\App\Support\RequiresPermission('org_structure.create', 'org_structure.update')]
     public function addDepartment(): void
     {
         $this->saveDepartment(keepOpen: false);
     }
 
+    #[\App\Support\RequiresPermission('org_structure.create')]
     public function addDepartmentAndAddAnother(): void
     {
         $this->saveDepartment(keepOpen: true);
@@ -107,6 +109,7 @@ class MasterData extends Component
     {
         $companyId = auth()->user()->company_id;
         $editing = $this->editingDepartmentId ? Department::findOrFail($this->editingDepartmentId) : null;
+        abort_unless(auth()->user()->can($editing ? 'org_structure.update' : 'org_structure.create'), 403);
 
         $this->validate([
             'departmentName' => [
@@ -163,6 +166,7 @@ class MasterData extends Component
         session()->flash('status', 'Department saved.');
     }
 
+    #[\App\Support\RequiresPermission('org_structure.delete')]
     public function deleteDepartment(int $id): void
     {
         $department = Department::withCount(['positions', 'employees', 'children'])->findOrFail($id);
@@ -207,11 +211,13 @@ class MasterData extends Component
         $this->showPositionModal = false;
     }
 
+    #[\App\Support\RequiresPermission('org_structure.create', 'org_structure.update')]
     public function addPosition(): void
     {
         $this->savePosition(keepOpen: false);
     }
 
+    #[\App\Support\RequiresPermission('org_structure.create')]
     public function addPositionAndAddAnother(): void
     {
         $this->savePosition(keepOpen: true);
@@ -221,6 +227,7 @@ class MasterData extends Component
     {
         $companyId = auth()->user()->company_id;
         $editing = $this->editingPositionId ? Position::findOrFail($this->editingPositionId) : null;
+        abort_unless(auth()->user()->can($editing ? 'org_structure.update' : 'org_structure.create'), 403);
 
         $this->validate([
             'selectedDepartmentId' => [
@@ -283,6 +290,7 @@ class MasterData extends Component
         session()->flash('status', 'Position saved.');
     }
 
+    #[\App\Support\RequiresPermission('org_structure.delete')]
     public function deletePosition(int $id): void
     {
         $position = Position::withCount('employees')->findOrFail($id);
@@ -298,6 +306,7 @@ class MasterData extends Component
         session()->flash('status', 'Position deleted.');
     }
 
+    #[\App\Support\RequiresPermission('org_structure.export')]
     public function export()
     {
         $rows = Department::with('positions.grade')->orderBy('name')->get();

@@ -6,7 +6,7 @@
 @endphp
 <div>
     <x-page-header title="View Profile" :crumbs="$isOwner ? ['My Profile', 'View Profile'] : ['Employee Onboarding & Profile', 'Employee Profile and History', $employee->display_name]">
-        @can('employees.view')
+        @can('directory.view')
             <a href="{{ route('employees') }}" wire:navigate class="text-sm text-[var(--brand)]">Employee Directory</a>
         @endcan
         <x-back-button :back="$back" />
@@ -40,8 +40,8 @@
             <h3 class="border-b border-slate-100 pb-3 font-semibold text-slate-900">NID / Passport</h3>
             <dl class="divide-y divide-slate-100 text-sm">
                 <div class="{{ $row }}"><dt class="font-medium text-slate-600">Document type</dt><dd>{{ \App\Models\EmployeeProfile::ID_TYPES[$profile?->id_document_type] ?? '—' }}</dd></div>
-                <div class="{{ $row }}"><dt class="font-medium text-slate-600">Number</dt><dd>{{ $profile?->id_document_number ?: '—' }}</dd></div>
-                <div class="{{ $row }}"><dt class="font-medium text-slate-600">File</dt><dd>@if ($profile?->id_document_path)<a href="{{ route('employees.id-document', $employee) }}" class="text-[var(--brand)] hover:underline">{{ $profile->id_document_name }}</a>@else<span class="text-slate-400">No files</span>@endif</dd></div>
+                <div class="{{ $row }}"><dt class="font-medium text-slate-600">Number</dt><dd>@can('viewSensitive', $employee){{ $profile?->id_document_number ?: '—' }}@else{{ $profile?->id_document_number ? '•••• '.substr($profile->id_document_number, -4) : '—' }}@endcan</dd></div>
+                <div class="{{ $row }}"><dt class="font-medium text-slate-600">File</dt><dd>@if ($profile?->id_document_path)@can('viewSensitive', $employee)<a href="{{ route('employees.id-document', $employee) }}" class="text-[var(--brand)] hover:underline">{{ $profile->id_document_name }}</a>@else<span class="text-slate-500">Uploaded (restricted)</span>@endcan @else<span class="text-slate-400">No files</span>@endif</dd></div>
             </dl>
         </section>
 
@@ -111,9 +111,9 @@
                     <thead class="bg-slate-50"><tr><th class="th">Document</th><th class="th">Status</th><th class="th">Files</th></tr></thead>
                     <tbody class="divide-y divide-slate-100 align-top">
                         <tr>
-                            <td class="td font-medium">NID / Passport @if ($profile?->id_document_type)<span class="text-slate-500">({{ $profile->id_document_type }}{{ $profile->id_document_number ? ' · '.$profile->id_document_number : '' }})</span>@endif</td>
+                            <td class="td font-medium">NID / Passport @if ($profile?->id_document_type)<span class="text-slate-500">({{ $profile->id_document_type }}{{ $profile->id_document_number ? ' · '.(auth()->user()->can('viewSensitive', $employee) ? $profile->id_document_number : '•••• '.substr($profile->id_document_number, -4)) : '' }})</span>@endif</td>
                             <td class="td">@if ($profile?->id_document_path)<span class="text-emerald-700">Uploaded</span>@else<span class="text-amber-700">Missing</span>@endif</td>
-                            <td class="td">@if ($profile?->id_document_path)<a href="{{ route('employees.id-document', $employee) }}" class="text-[var(--brand)] hover:underline">{{ $profile->id_document_name }}</a>@else<span class="text-slate-400">No files</span>@endif</td>
+                            <td class="td">@if ($profile?->id_document_path)@can('viewSensitive', $employee)<a href="{{ route('employees.id-document', $employee) }}" class="text-[var(--brand)] hover:underline">{{ $profile->id_document_name }}</a>@else<span class="text-slate-500">Restricted</span>@endcan @else<span class="text-slate-400">No files</span>@endif</td>
                         </tr>
                         @foreach (\App\Models\EmployeeProfile::documentSlots($employee, $attachments) as $slot => $doc)
                             <tr>

@@ -36,6 +36,10 @@ class EmployeeDirectory extends Component
     #[Url(except: 'all')]
     public string $chip = 'all';
 
+    /** Only the people who report to the signed-in user (their team as Line Manager). */
+    #[Url(except: false)]
+    public bool $team = false;
+
     /** newest | oldest | name | name_desc | code — newest added first unless HR picks another order. */
     #[Url(except: 'newest')]
     public string $sort = 'newest';
@@ -65,14 +69,27 @@ class EmployeeDirectory extends Component
 
     public function clearFilters(): void
     {
-        $this->reset('search', 'country', 'departmentId', 'status', 'office', 'arrangement', 'chip');
+        $this->reset('search', 'country', 'departmentId', 'status', 'office', 'arrangement', 'chip', 'team');
         $this->resetPage();
+    }
+
+    public function toggleTeam(): void
+    {
+        $this->team = ! $this->team;
+        $this->resetPage();
+    }
+
+    /** The signed-in user's own employee record id (0 when they have none). */
+    private function myEmployeeId(): int
+    {
+        return (int) Employee::where('user_id', auth()->id())->value('id');
     }
 
     /** The filtered list, without the chip, so each chip can show its own count. */
     private function filtered(): Builder
     {
         return Employee::query()
+            ->when($this->team, fn ($q) => $q->where('reporting_manager_id', $this->myEmployeeId() ?: -1))
             ->when($this->search, function ($q) {
                 $term = '%'.str_replace(['%', '_'], ['\%', '\_'], $this->search).'%';
                 $q->where(fn ($w) => $w->where('display_name', 'ilike', $term)
@@ -100,6 +117,7 @@ class EmployeeDirectory extends Component
         };
     }
 
+    #[\App\Support\RequiresPermission('directory.export')]
     public function export()
     {
         $rows = $this->sorted($this->applyChip($this->filtered(), $this->chip))->with(['department', 'position'])->get();
@@ -166,6 +184,7 @@ class EmployeeDirectory extends Component
             'offices' => Employee::whereNotNull('office_city')->distinct()->orderBy('office_city')->pluck('office_city'),
             'chips' => self::CHIPS,
             'chipCounts' => $chipCounts,
+            'teamCount' => ($me = $this->myEmployeeId()) ? Employee::where('reporting_manager_id', $me)->count() : 0,
         ]);
     }
 }

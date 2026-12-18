@@ -104,6 +104,7 @@ test('a deactivated user cannot sign in and admin pages are permission gated', f
     $company = Company::create(['name' => 'A', 'code' => 'A']);
     $admin = makeUser($company, ['users.manage', 'audit.view', 'reports.view']);
     $other = makeUser($company, []);
+    $other->role->update(['rank' => 10]); // ranked below the admin, so the admin may manage them
     test()->actingAs($admin);
 
     Livewire::test(UserManager::class)->call('toggleActive', $other->id);
@@ -122,8 +123,9 @@ test('a deactivated user cannot sign in and admin pages are permission gated', f
 test('audit log records actions, is company scoped and exports; reports export CSV', function () {
     $a = Company::create(['name' => 'A', 'code' => 'A']);
     $b = Company::create(['name' => 'B', 'code' => 'B']);
-    $admin = makeUser($a, ['users.manage', 'audit.view', 'reports.view']);
+    $admin = makeUser($a, ['users.manage', 'audit.view', 'audit.export', 'reports.view', 'reports.export']);
     $target = makeUser($a, []);
+    $target->role->update(['rank' => 10]);
     $foreignAdmin = makeUser($b, ['users.manage']);
     test()->actingAs($foreignAdmin);
     AuditLog::record('Secret B event', 'X', 'b');
@@ -176,7 +178,7 @@ test('an employee sees only their own workspace, a dashboard with tasks and docu
 
     test()->actingAs($me)->get('/')->assertOk()
         ->assertSee('My tasks')->assertSee('Documents waiting for you')->assertSee('Code of Conduct')
-        ->assertDontSee('Employees</p>', false)->assertDontSee('Onboarding checklist')->assertDontSee('Reporting &amp; Admin', false)
+        ->assertDontSee('Employees</p>', false)->assertDontSee('Reporting &amp; Admin', false)->assertDontSee('aria-disabled="true"', false)
         ->assertSee("/employees/{$employee->id}?tab=hrdocs", false);
     test()->get('/employees')->assertForbidden();
     test()->get("/employees/{$employee->id}?tab=hrdocs")->assertOk()->assertSee('Code of Conduct');
@@ -184,7 +186,7 @@ test('an employee sees only their own workspace, a dashboard with tasks and docu
 
 test('every outgoing email is recorded on the Sent emails screen', function () {
     $company = Company::create(['name' => 'A', 'code' => 'A']);
-    $admin = makeUser($company, ['audit.view', 'documents.manage']);
+    $admin = makeUser($company, ['sent_emails.view', 'documents.manage']);
     $employee = employeeFor(null, $company);
     $doc = HrDocument::withoutGlobalScopes()->create([
         'company_id' => $company->id, 'title' => 'Policy', 'category' => 'Other', 'version' => '1.0', 'source' => 'text', 'content' => 'Hi',
@@ -205,8 +207,10 @@ test('production setup command creates a company, roles and an admin who has eve
         ->assertSuccessful();
 
     $user = User::where('email', 'hana@acme.test')->first();
-    expect($user->role->name)->toBe('Admin')->and($user->can('audit.view'))->toBeTrue()->and($user->can('roles.manage'))->toBeTrue();
-    expect(\App\Models\Role::withoutGlobalScopes()->where('name', 'Employee')->exists())->toBeTrue();
+    expect($user->role->name)->toBe('Super Admin')->and($user->isSuperAdmin())->toBeTrue()
+        ->and($user->can('audit.view'))->toBeTrue()->and($user->can('roles.update'))->toBeTrue()->and($user->can('sent_emails.view'))->toBeTrue();
+    expect(\App\Models\Role::withoutGlobalScopes()->where('slug', 'admin')->value('rank'))->toBe(50)
+        ->and(\App\Models\Role::withoutGlobalScopes()->where('slug', 'employee')->value('permissions'))->toBe(['profile.update', 'directory.view']);
 
     test()->artisan('hrm:setup', ['--name' => 'Other', '--admin-name' => 'X', '--admin-email' => 'x@y.test'])->assertFailed();
 });

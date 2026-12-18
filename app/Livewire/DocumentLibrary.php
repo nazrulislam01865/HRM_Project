@@ -72,6 +72,7 @@ class DocumentLibrary extends Component
         $this->viewingId = null;
     }
 
+    #[\App\Support\RequiresPermission('templates.update')]
     public function toggleArchive(int $id): void
     {
         $doc = HrDocument::findOrFail($id);
@@ -79,6 +80,7 @@ class DocumentLibrary extends Component
         AuditLog::record($doc->archived_at ? 'Template archived' : 'Template restored', 'HrDocument', $doc->title);
     }
 
+    #[\App\Support\RequiresPermission('assign.create')]
     public function openAssign(?int $templateId = null): void
     {
         $this->resetErrorBag();
@@ -95,6 +97,7 @@ class DocumentLibrary extends Component
         $this->resetErrorBag();
     }
 
+    #[\App\Support\RequiresPermission('assign.create')]
     public function assignDocuments()
     {
         $companyId = auth()->user()->company_id;
@@ -153,6 +156,7 @@ class DocumentLibrary extends Component
     }
 
     /** Copy a template as a draft with the next version number, then open it for editing. */
+    #[\App\Support\RequiresPermission('templates.create')]
     public function createVersion(int $id)
     {
         $doc = HrDocument::findOrFail($id);
@@ -176,6 +180,7 @@ class DocumentLibrary extends Component
         return trim($version).'.1';
     }
 
+    #[\App\Support\RequiresPermission('templates.create')]
     public function duplicate(int $id)
     {
         $doc = HrDocument::findOrFail($id);

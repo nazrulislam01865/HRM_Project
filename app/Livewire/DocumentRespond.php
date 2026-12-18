@@ -33,6 +33,7 @@ class DocumentRespond extends Component
             : null;
     }
 
+    #[\App\Support\RequiresPermission('tracking.update')]
     public function submit()
     {
         $doc = $this->document->fresh();

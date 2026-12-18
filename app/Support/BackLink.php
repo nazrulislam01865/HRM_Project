@@ -15,10 +15,10 @@ class BackLink
 
         return match ($from) {
             'notifications' => ['Back to Notifications', route('notifications')],
-            'tracking' => $user?->can('documents.manage')
+            'tracking' => $user?->can('tracking.view')
                 ? ['Back to Tracking', route('documents.tracking', array_filter(['employee' => $params['employee'] ?? null]))] : null,
-            'approvals' => $user?->can('profile-changes.review') ? ['Back to Correction Requests', route('profile-changes')] : null,
-            'directory' => ['Back to Employees', route('employees')],
+            'approvals' => $user?->can('profile_changes.view') ? ['Back to Correction Requests', route('profile-changes')] : null,
+            'directory' => $user?->can('directory.view') ? ['Back to Employees', route('employees')] : null,
             'dashboard' => ['Back to Dashboard', route('dashboard')],
             default => null,
         };

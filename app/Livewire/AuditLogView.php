@@ -41,6 +41,7 @@ class AuditLogView extends Component
         })->implode('; ');
     }
 
+    #[\App\Support\RequiresPermission('audit.export')]
     public function export()
     {
         $rows = $this->query()->limit(5000)->get();

@@ -559,7 +559,7 @@ class DocumentService
     {
         $recipients = $assignment->assigner
             ? collect([$assignment->assigner])
-            : \App\Models\User::where('company_id', $assignment->company_id)->get()->filter->can('documents.manage');
+            : \App\Models\User::where('company_id', $assignment->company_id)->get()->filter->can('tracking.update');
 
         foreach ($recipients as $user) {
             DatabaseNotification::forceCreate([

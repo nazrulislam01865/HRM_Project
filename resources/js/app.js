@@ -1,4 +1,5 @@
 import './toasts';
+import './session-guard';
 
 /**
  * After any Livewire save/validate round trip, jump straight to the first
@@ -293,6 +294,12 @@ function templateEditorFactory({ html, labels, title, company }) {
         labels,
         company,
         zoom: 100,
+        // Side-by-side preview; can be hidden to give the editor the full width (remembered per browser).
+        showPreview: localStorage.getItem('tplPreview') !== '0',
+        togglePreview() {
+            this.showPreview = !this.showPreview;
+            localStorage.setItem('tplPreview', this.showPreview ? '1' : '0');
+        },
         custom: '',
         range: null,
         footerSlot: 'right',
@@ -516,10 +523,14 @@ function phoneInputFactory({ value, country, countryField, codes }) {
  * Variable search for the template builder (inside templateEditor, whose insertVar / html / labels it uses).
  * Searches the employee fields and the company's saved custom variables, and creates new ones.
  */
-function variablePickerFactory({ catalog, autoKeys }) {
+function variablePickerFactory({ catalog, autoKeys, aliases = {} }) {
     const slug = (s) => String(s || '').trim().toLowerCase().replace(/[^a-z0-9_ ]/g, ' ').trim().replace(/\s+/g, '_').slice(0, 60);
+    // Other names a field answers to (joining_date -> join_date), so searching any of them finds the field.
+    const aliasWords = {};
+    Object.entries(aliases).forEach(([alias, target]) => { aliasWords[target] = (aliasWords[target] || '') + ' ' + alias.replace(/_/g, ' '); });
     return {
         catalog,
+        aliases,
         autoKeys: new Set(autoKeys),
         query: '',
         open: false,
@@ -535,7 +546,7 @@ function variablePickerFactory({ catalog, autoKeys }) {
             const q = this.query.trim().toLowerCase();
             const terms = q.split(/\s+/).filter(Boolean);
             const hits = this.catalog.filter((v) => {
-                const hay = (v.label + ' ' + v.key + ' ' + v.group).toLowerCase();
+                const hay = (v.label + ' ' + v.key + ' ' + v.key.replace(/_/g, ' ') + ' ' + v.group + (aliasWords[v.key] || '')).toLowerCase();
                 return terms.every((t) => hay.includes(t));
             });
             // Without a search: saved custom variables first (the ones to reuse), then the employee fields.
@@ -553,6 +564,13 @@ function variablePickerFactory({ catalog, autoKeys }) {
             const key = slug(this.query);
             return key !== '' && !this.catalog.some((v) => v.key === key) && !this.autoKeys.has(key);
         },
+        /** The typed name is already taken by a field or saved variable that the search did not list: offer to use it. */
+        existingKey() {
+            const key = slug(this.query);
+            if (!key || this.canCreate()) return null;
+            const target = this.aliases[key] || key;
+            return this.groups().some((g) => g.items.some((i) => i.key === target)) ? null : target;
+        },
         move(step) {
             const max = this.total() + (this.canCreate() ? 1 : 0);
             if (!max) return;
@@ -564,6 +582,7 @@ function variablePickerFactory({ catalog, autoKeys }) {
             const items = this.groups().flatMap((g) => g.items);
             if (items[this.active]) this.pick(items[this.active].key);
             else if (this.canCreate()) this.startCreate();
+            else if (this.existingKey()) this.pick(this.existingKey());
         },
         pick(key) {
             this.insertVar(key);

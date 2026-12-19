@@ -71,7 +71,7 @@
 
         @if ($canForm)
             <x-dock-panel title="Configure Auto-Delegation" subtitle="Define fallback rules when an approver is out of office." close="close" :open="$panel" :always="true">
-                <form id="dg-form" wire:submit="save" class="space-y-5">
+                <form id="dg-form" wire:submit="save" class="space-y-4">
                     <label class="flex cursor-pointer items-center justify-between gap-4">
                         <span class="text-sm font-medium text-slate-800">Sync automatically with Approved Leave</span>
                         <input type="checkbox" wire:model.live="syncLeave" class="peer sr-only" role="switch" aria-describedby="dg-sync-hint">

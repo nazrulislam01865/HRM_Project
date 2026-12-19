@@ -63,6 +63,6 @@
         <div><dt class="font-semibold text-slate-700">Profile status</dt><dd class="text-slate-900">{{ $employee->profileStatus() }}</dd></div>
     </dl>
     @if ($awaitingHr)
-        <p class="mt-3 rounded-md bg-blue-50 px-3 py-2 text-sm text-[var(--brand)]">Profile changes are awaiting HR review.</p>
+        <p class="mt-3 rounded-md bg-blue-50 px-3 py-2 text-sm text-[var(--brand)]">Profile changes are awaiting review by {{ $employee->approverLabel() }}.</p>
     @endif
 </section>

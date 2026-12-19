@@ -3,9 +3,12 @@
 namespace App\Livewire;
 
 use App\Models\AuditLog;
+use App\Models\DocumentMessage;
 use App\Models\EmployeeDocument;
 use App\Services\DocumentService;
+use App\Support\BackLink;
 use Illuminate\Validation\Rule;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 
@@ -26,7 +29,7 @@ class DocumentReview extends Component
 
     public bool $confirm = false;
 
-    #[\Livewire\Attributes\Url]
+    #[Url]
     public string $from = '';
 
     public function mount(EmployeeDocument $employeeDocument): void
@@ -98,8 +101,6 @@ class DocumentReview extends Component
         AuditLog::record($doc->requires_signature ? 'Document signed' : 'Document acknowledged', 'Employee', $employee->employee_code.' '.$employee->display_name, ['document' => $doc->title.' v'.$doc->version]);
         app(DocumentService::class)->notifyHr($doc, $employee->display_name.' '.($doc->requires_signature ? 'signed' : 'accepted').': '.$doc->title,
             trim($this->comment) !== '' ? 'Comment: '.trim($this->comment) : 'Stored in their HR documents.');
-        \App\Support\LineManager::inform($employee, 'tracking', $employee->display_name.' '.($doc->requires_signature ? 'signed' : 'accepted').': '.$doc->title,
-            'Your team member completed this document.', route('documents.tracking', ['employee' => $employee->id]), 'tracking.update');
 
         session()->flash('status', "“{$doc->title}” ".($doc->requires_signature ? 'signed' : 'accepted').'. A signed copy is in your HR documents.');
 
@@ -118,11 +119,9 @@ class DocumentReview extends Component
         $doc = $this->document;
         $text = trim($this->comment);
         $doc->update(['declined_at' => now(), 'response_type' => $type, 'employee_comment' => $text]);
-        \App\Models\DocumentMessage::create(['employee_document_id' => $doc->id, 'user_id' => auth()->id(), 'author' => 'employee', 'kind' => $type, 'body' => $text]);
+        DocumentMessage::create(['employee_document_id' => $doc->id, 'user_id' => auth()->id(), 'author' => 'employee', 'kind' => $type, 'body' => $text]);
         AuditLog::record($type === 'decline' ? 'Document declined' : 'Document clarification requested', 'Employee', $doc->employee->employee_code.' '.$doc->employee->display_name, ['document' => $doc->title]);
         app(DocumentService::class)->notifyHr($doc, $doc->employee->display_name.($type === 'decline' ? ' declined: ' : ' asked about: ').$doc->title, $text, true);
-        \App\Support\LineManager::inform($doc->employee, 'tracking', $doc->employee->display_name.($type === 'decline' ? ' declined: ' : ' asked HR about: ').$doc->title,
-            'HR will reply, revise or withdraw it.', route('documents.tracking', ['employee' => $doc->employee_id]), 'tracking.update');
         $this->comment = '';
 
         session()->flash('status', $type === 'decline' ? 'HR was told you decline this document. They will reply, revise or withdraw it.' : 'Your question was sent to HR. You will be notified when they reply.');
@@ -138,7 +137,7 @@ class DocumentReview extends Component
             'doc' => $doc,
             'employee' => $doc->employee,
             'isOwner' => $this->isOwner(),
-            'back' => \App\Support\BackLink::for($this->from, ['employee' => $doc->employee_id])
+            'back' => BackLink::for($this->from, ['employee' => $doc->employee_id])
                 ?? (! $this->isOwner() && auth()->user()->can('tracking.view')
                     ? ['Back to Tracking', route('documents.tracking', ['employee' => $doc->employee_id])]
                     : ['Back to HR Documents', route('employees.show', ['employee' => $doc->employee_id, 'tab' => 'hrdocs'])]),

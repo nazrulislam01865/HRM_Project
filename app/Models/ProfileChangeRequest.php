@@ -3,10 +3,11 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToCompany;
+use App\Services\ApprovalRouting;
 use App\Support\Access;
-use App\Support\LineManager;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -27,7 +28,7 @@ class ProfileChangeRequest extends Model
     }
 
     /** The approval this request is waiting on (or last settled). */
-    public function assignment(): \Illuminate\Database\Eloquent\Relations\HasOne
+    public function assignment(): HasOne
     {
         return $this->hasOne(ApprovalAssignment::class, 'subject_id')->withoutGlobalScopes()->where('workflow', 'profile_changes');
     }
@@ -95,7 +96,7 @@ class ProfileChangeRequest extends Model
             }
 
             // Route it from the employee's own record: the rule says who (reporting manager, HR, a role...).
-            $assignment = app(\App\Services\ApprovalRouting::class)->assign('profile_changes', $request->id, $employee);
+            $assignment = app(ApprovalRouting::class)->assign('profile_changes', $request->id, $employee);
 
             // HR approvers (the default rule): only reviewers whose scope reaches this employee, never the employee themself.
             // A Super Admin only when no one else can decide (for example, the request is from HR itself).
@@ -118,12 +119,8 @@ class ProfileChangeRequest extends Model
                 }
             }
 
-            // The Line Manager is kept informed; whoever the rule picked decides. Not told twice when they are the approver.
-            if (! $assignment || $assignment->approver_id === null || $assignment->approver_id !== LineManager::of($employee, 'profile_changes')?->id) {
-                LineManager::inform($employee, 'profile_changes', 'Team member asked for a profile change',
-                    $employee->display_name.' submitted profile changes. '.($assignment && $assignment->pool !== 'hr' ? 'They were sent to '.app(\App\Services\ApprovalRouting::class)->label($assignment).'.' : 'HR will review them.'),
-                    route('profile-changes'), 'profile_changes.approve');
-            }
+            // Line Managers are not told about profile changes; they hear only about their team's leave.
+            // (When the rule routes the request to them, they get the approval notification above instead.)
         });
     }
 }

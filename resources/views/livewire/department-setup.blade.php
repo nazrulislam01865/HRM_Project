@@ -20,7 +20,7 @@
 
     @if (session('status'))<div class="mb-4 rounded-md border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-800" role="status">{{ session('status') }}</div>@endif
 
-    <div @class(['grid items-start gap-4', 'xl:grid-cols-[minmax(0,1fr)_22rem]' => $panel])>
+    <div class="grid items-start gap-4">
         <div class="min-w-0">
             <div class="mb-4 max-w-sm">
                 <label class="label" for="ds-search">Search</label>
@@ -90,8 +90,8 @@
         </div>
 
         @if ($panel)
-            <x-dock-panel :title="$editingId ? 'Edit Department & HOD Mapping' : 'Add Department'" :subtitle="$name ? $name.($code ? ' ('.$code.')' : '') : null" close="close">
-                <form id="ds-form" wire:submit="save" class="space-y-5">
+            <x-side-panel :title="$editingId ? 'Edit Department & HOD Mapping' : 'Add Department'" :subtitle="$name ? $name.($code ? ' ('.$code.')' : '') : null" close="close">
+                <form id="ds-form" wire:submit="save" class="space-y-4">
                     <div>
                         <label class="label" for="ds-name">Department Name <span class="text-red-600" aria-hidden="true">*</span></label>
                         <input id="ds-name" wire:model.live.debounce.300ms="name" class="input" required>
@@ -142,10 +142,10 @@
                     </div>
                 </form>
                 <x-slot:footer>
-                    <button type="submit" form="ds-form" class="btn-primary" wire:loading.attr="disabled" wire:target="save">Save Changes</button>
                     <button type="button" wire:click="close" class="btn">Cancel</button>
+                    <button type="submit" form="ds-form" class="btn-primary" wire:loading.attr="disabled" wire:target="save">Save Changes</button>
                 </x-slot:footer>
-            </x-dock-panel>
+            </x-side-panel>
         @endif
     </div>
 </div>

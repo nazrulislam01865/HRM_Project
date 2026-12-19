@@ -286,8 +286,8 @@ class AccessApprovals
         };
     }
 
-    /** @return Collection<int, User> Super Admins other than $actor */
-    private function approversFor(User $actor): Collection
+    /** @return Collection<int, User> Super Admins other than $actor: who a request or role change from $actor goes to */
+    public function approversFor(User $actor): Collection
     {
         return User::superAdmins($actor->company_id)->where('id', '!=', $actor->id)->values();
     }

@@ -22,6 +22,10 @@
         $company = $user->company;
         \App\Support\NotificationSync::reconcile($user);
         $unread = $user->unreadNotifications()->count();
+        // Items waiting for this person's decision, shown as a badge on My approvals.
+        $waitingApprovals = app(\App\Services\ApprovalRouting::class)->waitingFor($user)->count()
+            + ($user->isSuperAdmin() ? \App\Models\UserRole::where('status', 'pending')->where('requested_by', '!=', $user->id)->where('user_id', '!=', $user->id)->count()
+                + \App\Models\RoleChange::where('status', 'pending')->where('requested_by', '!=', $user->id)->count() : 0);
         // Sidebar state lives in plain cookies so the first paint already matches it (no jump on page change).
         $navCollapsed = ($_COOKIE['nav_collapsed'] ?? '') === '1';
         $myEmployee = \App\Models\Employee::where('user_id', $user->id)->first();
@@ -188,7 +192,10 @@
                                        class="relative flex items-center rounded-lg py-2 pl-5 pr-3 text-[13px] transition {{ $active ? 'bg-brand/90 font-semibold text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}"
                                        @if ($active) aria-current="page" @endif>
                                         <span class="absolute left-1.5 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full {{ $active ? 'bg-white' : 'bg-white/25' }}"></span>
-                                        {{ $item[0] }}
+                                        <span class="flex-1">{{ $item[0] }}</span>
+                                        @if ($item[1] === 'approvals' && $waitingApprovals > 0)
+                                            <span class="ml-2 rounded-full bg-amber-400 px-1.5 py-0.5 text-[11px] font-bold leading-none text-slate-900" aria-label="{{ $waitingApprovals }} waiting">{{ $waitingApprovals }}</span>
+                                        @endif
                                     </a>
                                 @endforeach
                             </div>

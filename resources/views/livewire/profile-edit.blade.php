@@ -27,9 +27,9 @@
     @if ($formTab)
         @if ($submitted)
             <div class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-800">
-                <span>Your profile is submitted. Changes on this tab are sent to HR for approval with a short reason; your record updates once HR approves.</span>
+                <span>Your profile is submitted. Changes on this tab are sent to {{ $employee->approverLabel() }} for approval with a short reason; your record updates once they approve.</span>
                 @if ($pendingRequests)
-                    <button type="button" wire:click="setTab('history')" class="font-medium underline">{{ $pendingRequests }} {{ Str::plural('request', $pendingRequests) }} waiting for HR</button>
+                    <button type="button" wire:click="setTab('history')" class="font-medium underline">{{ $pendingRequests }} {{ Str::plural('request', $pendingRequests) }} waiting for {{ $employee->approverLabel() }}</button>
                 @endif
             </div>
         @elseif (! $isSelf)
@@ -37,7 +37,7 @@
         @else
             <div class="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-600">
                 <span class="font-medium text-slate-800">Step {{ $stepNo + 1 }} of 4 · {{ \App\Models\EmployeeProfile::SECTIONS[$tab] }}</span>
-                <span>Fill each tab and save it. On the last tab, submit your profile to HR for review.</span>
+                <span>Fill each tab and save it. On the last tab, submit your profile to {{ $employee->approverLabel() }} for review.</span>
             </div>
         @endif
     @endif

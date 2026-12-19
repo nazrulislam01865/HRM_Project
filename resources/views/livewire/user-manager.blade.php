@@ -299,9 +299,9 @@
                 </div>
             </form>
             <x-slot:footer>
-                <p class="mr-auto text-xs text-slate-500">{{ $sole ? 'You are the only Super Admin: it applies at once and is flagged.' : 'Waits for a Super Admin.' }}</p>
+                <p class="mr-auto text-xs text-slate-500">{{ $sole ? 'You are the only Super Admin: it applies at once and is flagged.' : 'Goes to '.$approvers->join(', ', ' or ').' (Super Admin) for approval.' }}</p>
                 <button type="button" wire:click="closePanel" class="btn">Cancel</button>
-                <button type="submit" form="assign-role" class="btn-primary" wire:loading.attr="disabled" wire:target="submit">{{ $sole ? 'Assign role' : 'Send for approval' }}</button>
+                <button type="submit" form="assign-role" class="btn-primary" wire:loading.attr="disabled" wire:target="submit">{{ $sole ? 'Assign role' : (auth()->user()->isSuperAdmin() ? 'Send to another Super Admin' : 'Send for approval') }}</button>
             </x-slot:footer>
         </x-side-panel>
     @endif

@@ -242,11 +242,14 @@
                     </div>
                     <div class="flex gap-2">
                         <button type="button" wire:click="discard" class="btn" @disabled(! $dirty)>Discard</button>
-                        <button type="button" wire:click="save" class="btn-primary" @disabled(! $dirty) wire:loading.attr="disabled" wire:target="save">{{ $sole ? 'Save changes' : 'Send for approval' }}</button>
+                        <button type="button" wire:click="save" class="btn-primary" @disabled(! $dirty) wire:loading.attr="disabled" wire:target="save">{{ $sole ? 'Save changes' : 'Send to another Super Admin' }}</button>
                     </div>
                 </div>
             @endif
         </div>
+        @if ($canEdit && ! $sole)
+            <p class="mt-2 text-xs text-slate-600">Four-eyes rule: nobody approves their own change to a role. This change goes to {{ $approvers->join(', ', ' or ') }} (Super {{ str('Admin')->plural($approvers->count()) }}) in My approvals, and applies once one of them approves.</p>
+        @endif
         @if ($canEdit && $sole && $dirty)
             <p class="mt-2 text-xs text-amber-700">You are the only Super Admin, so the change applies at once, is flagged in the audit log, and Admins are told.</p>
         @endif

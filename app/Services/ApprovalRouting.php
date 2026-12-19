@@ -6,7 +6,10 @@ use App\Models\ApprovalAssignment;
 use App\Models\ApprovalRule;
 use App\Models\AuditLog;
 use App\Models\Employee;
+use App\Models\ProfileChangeRequest;
+use App\Models\Role;
 use App\Models\User;
+use App\Support\Access;
 use App\Support\ApprovalChain;
 use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Collection;
@@ -38,6 +41,13 @@ class ApprovalRouting
     public function resolve(Employee $employee, string $workflow): ?array
     {
         $rule = $this->rule($employee->company_id, $workflow);
+        // An HR admin's own profile is decided by a Super Admin only: HR does not approve HR.
+        $requester = $employee->user_id ? User::find($employee->user_id) : null;
+        if ($workflow === 'profile_changes' && ProfileChangeRequest::needsSuperAdmin($requester)) {
+            $super = User::superAdmins($employee->company_id)->first(fn (User $u) => $this->eligible($u, $employee));
+
+            return $super ? ['approver' => $super, 'pool' => null, 'role_id' => null, 'resolved_as' => 'super_admin', 'used_fallback' => false] : null;
+        }
         $found = $this->byType($rule->approver_type, $employee, $workflow, $rule->approver_employee_id, $rule->approver_role_id);
         $type = $rule->approver_type;
         $fellBack = false;
@@ -170,7 +180,9 @@ class ApprovalRouting
         $people = match (true) {
             $a->approver_id !== null => User::whereKey($a->approver_id)->get(),
             $a->pool === 'role' => $this->roleHolders((int) $a->role_id, $a->company_id),
-            $a->pool === 'hr' => User::firstLine(User::withPermission(config("approvals.workflows.{$a->workflow}.keys.1"), $a->company_id)),
+            // HR approvers whose data scope reaches this employee.
+            $a->pool === 'hr' => User::firstLine(User::withPermission(config("approvals.workflows.{$a->workflow}.keys.1"), $a->company_id)
+                ->filter(fn (User $u) => ! $employee || Access::reaches($u, $employee, $a->workflow))),
             default => collect(),
         };
         $covering = $people->flatMap(fn (User $u) => ApprovalChain::cover($u, $a->workflow)->pluck('delegate'))->filter();
@@ -222,7 +234,7 @@ class ApprovalRouting
     {
         return match (true) {
             $a->approver_id !== null => User::find($a->approver_id)?->name ?? 'Unknown',
-            $a->pool === 'role' => 'Anyone with the '.(\App\Models\Role::withoutGlobalScopes()->find($a->role_id)?->name ?? 'selected').' role',
+            $a->pool === 'role' => 'Anyone with the '.(Role::withoutGlobalScopes()->find($a->role_id)?->name ?? 'selected').' role',
             default => 'HR approvers',
         };
     }

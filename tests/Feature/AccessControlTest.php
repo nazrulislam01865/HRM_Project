@@ -93,7 +93,7 @@ test('the NID number and file stay hidden without the sensitive-data key', funct
     test()->get(route('employees.show', $employee))->assertOk()->assertSee('1234567890');
 });
 
-test('the built-in Line Manager sees only their team, is kept informed, and does not approve', function () {
+test('the built-in Line Manager sees only their team, is not told about profile changes, and does not approve', function () {
     [$company] = accessCompany();
     $lmRole = Role::where('slug', 'line-manager')->firstOrFail();
     expect($lmRole->isBuiltIn())->toBeTrue()
@@ -117,8 +117,8 @@ test('the built-in Line Manager sees only their team, is kept informed, and does
     ProfileChangeRequest::withoutGlobalScopes()->create(['company_id' => $company->id, 'employee_id' => $outsider->id, 'reason' => 'x', 'changes' => [], 'status' => 'pending']);
     expect(ProfileChangeReview::reviewable($managerUser)->pluck('id')->all())->toBe([$teamRequest->id]);
     expect($managerUser->can('review', $report))->toBeFalse();
-    // Informed once, about their own team only.
-    expect($managerUser->notifications()->where('type', 'line-manager-update')->count())->toBe(1);
+    // Line Managers hear only about their team's leave, not profile changes.
+    expect($managerUser->notifications()->where('type', 'line-manager-update')->count())->toBe(0);
     test()->get(route('profile-changes'))->assertOk()->assertSee('Team Profile Changes')->assertDontSee('Approve Selected');
 
     // "My team" in the directory lists only their direct reports.

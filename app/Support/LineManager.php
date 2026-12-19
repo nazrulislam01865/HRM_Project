@@ -8,8 +8,8 @@ use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Str;
 
 /**
- * The Line Manager of an employee is the portal user of their reporting manager. In the approved design the
- * Line Manager is kept informed of their team's profile changes and document status (HR decides those).
+ * The Line Manager of an employee is the portal user of their reporting manager. Line Managers are told only
+ * about their team's leave (the leave module will call inform()); profile changes and documents are not sent to them.
  */
 class LineManager
 {

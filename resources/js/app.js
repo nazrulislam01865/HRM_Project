@@ -9,7 +9,10 @@ import './session-guard';
  * once the field actually in error was off screen.
  */
 function scrollToFirstError() {
-    const message = document.querySelector('.error');
+    // Only real, visible messages count. Some components keep an empty, hidden ".error" placeholder
+    // (the photo upload does), which used to pull the page down after every action, e.g. "Same as present address".
+    const message = [...document.querySelectorAll('.error')]
+        .find((el) => el.textContent.trim() !== '' && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden');
     if (!message) return;
     const field = message.parentElement?.querySelector('input, select, textarea') || message.previousElementSibling;
     const target = field || message;

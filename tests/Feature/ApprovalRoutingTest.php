@@ -259,7 +259,8 @@ test('Admin cannot be offered the Super Admin role or Super Admin people, and th
 test('a profile change goes to HR first, and to Super Admin only when no HR approver can decide', function () {
     extract(routingCompany());
     $request = fn ($employee) => ProfileChangeRequest::withoutGlobalScopes()->create(['company_id' => $company->id, 'employee_id' => $employee->id, 'reason' => 'x', 'changes' => [], 'status' => 'pending']);
-    $count = fn (User $u) => $u->notifications()->where('type', 'profile-change-submitted')->count();
+    // HR reviewers get "awaiting review"; a request routed to one person gets "approval assigned".
+    $count = fn (User $u) => $u->notifications()->whereIn('type', ['profile-change-submitted', 'approval-assigned'])->count();
 
     $request($manager);
     expect($count($hr))->toBe(1)->and($count($super))->toBe(0);
@@ -429,7 +430,7 @@ test('an HR admin gets no HR documents and their own profile goes to a Super Adm
 
     // Their own profile change goes to the Super Admin, not to the other Admin.
     ProfileChangeRequest::withoutGlobalScopes()->create(['company_id' => $company->id, 'employee_id' => $hrEmployee->id, 'reason' => 'x', 'status' => 'pending', 'changes' => []]);
-    $count = fn (User $u) => $u->notifications()->where('type', 'profile-change-submitted')->count();
+    $count = fn (User $u) => $u->notifications()->whereIn('type', ['profile-change-submitted', 'approval-assigned'])->count();
     expect($count($super))->toBe(1)->and($count($second))->toBe(0);
     test()->actingAs($second);
     expect(ProfileChangeReview::reviewable($second)->where('employee_id', $hrEmployee->id)->exists())->toBeFalse();
@@ -512,4 +513,33 @@ test('a delegate covers an absent approver on My approvals', function () {
     test()->actingAs($c['headUser']);
     Livewire::test(App\Livewire\MyApprovals::class)->assertSee('Report R')->call('approve', $a->id);
     expect($a->fresh()->status)->toBe('approved')->and($a->fresh()->decided_by)->toBe($c['headUser']->id);
+});
+
+test('a Super Admin decides role requests from My approvals, never their own', function () {
+    $c = routingCompany();
+    $second = User::factory()->create(['company_id' => $c['company']->id, 'role_id' => $c['super']->role_id]);
+    $role = Role::withoutGlobalScopes()->where('company_id', $c['company']->id)->where('slug', 'line-manager')->first();
+    $assignment = app(AccessApprovals::class)->request($c['super'], $c['reportUser'], $role, ['kind' => 'permanent', 'starts_on' => today()->toDateString(), 'ends_on' => null, 'scope' => null, 'reason' => 'Covers the team']);
+
+    test()->actingAs($c['super']);
+    Livewire::test(App\Livewire\MyApprovals::class)->assertDontSee('Covers the team');
+    test()->actingAs($second);
+    Livewire::test(App\Livewire\MyApprovals::class)->assertSee('Covers the team')
+        ->call('decideRole', $assignment->id, false)->assertHasErrors('comment.r'.$assignment->id)
+        ->call('decideRole', $assignment->id, true);
+    expect($assignment->fresh()->status)->toBe('active');
+});
+
+test('an HR admin\'s own profile request reaches only a Super Admin in My approvals', function () {
+    $c = routingCompany();
+    $hrEmployee = Employee::withoutGlobalScopes()->create(['company_id' => $c['company']->id, 'employee_code' => 'E-HR', 'display_name' => 'Hr Person', 'work_email' => 'hrp@x.com',
+        'department_id' => $c['dept']->id, 'position_id' => $c['report']->position_id, 'join_date' => '2025-01-01', 'work_country' => 'BD', 'office_city' => 'Dhaka',
+        'employment_type' => 'Permanent', 'work_arrangement' => 'Office', 'status' => 'active', 'user_id' => $c['hr']->id]);
+    $other = User::factory()->create(['company_id' => $c['company']->id, 'role_id' => $c['hr']->role_id]);
+    $request = ProfileChangeRequest::withoutGlobalScopes()->create(['company_id' => $c['company']->id, 'employee_id' => $hrEmployee->id, 'reason' => 'x', 'status' => 'pending',
+        'changes' => [['key' => 'present_city', 'label' => 'City', 'current' => 'A', 'requested' => 'B', 'decision' => 'pending']]]);
+    $a = App\Models\ApprovalAssignment::withoutGlobalScopes()->where('subject_id', $request->id)->first();
+    expect($a->approver_id)->toBe($c['super']->id);
+    $routing = app(App\Services\ApprovalRouting::class);
+    expect($routing->canDecide($other, $a))->toBeFalse()->and($routing->canDecide($c['hr'], $a))->toBeFalse()->and($routing->canDecide($c['super'], $a))->toBeTrue();
 });

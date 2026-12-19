@@ -171,7 +171,7 @@ test('the role pages and filters render for a Super Admin and an Admin', functio
     test()->get(route('users'))->assertOk()->assertSee('Expiring in 5 days')->assertSee('Combined');
     test()->get(route('users', ['type' => 'expiring']))->assertOk()->assertSee($employee->name)->assertDontSee($admin->email);
     test()->get(route('users', ['department' => $dept->id]))->assertOk()->assertSee('Nobody matches these filters');
-    test()->get(route('users', ['assign' => $roles['line-manager']->id]))->assertOk()->assertSee('Send for approval');
+    test()->get(route('users', ['assign' => $roles['line-manager']->id]))->assertOk()->assertSee('Send to another Super Admin');
     test()->get(route('access-approvals'))->assertOk();
 
     test()->actingAs($admin);

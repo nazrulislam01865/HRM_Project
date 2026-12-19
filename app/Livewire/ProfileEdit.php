@@ -2,10 +2,17 @@
 
 namespace App\Livewire;
 
+use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Models\EmployeeProfile;
 use App\Models\ProfileChangeRequest;
+use App\Rules\PersonName;
+use App\Rules\PhoneNumber;
+use App\Services\DocumentService;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 
@@ -47,7 +54,7 @@ class ProfileEdit extends Component
 
     public Employee $employee;
 
-    #[\Livewire\Attributes\Url]
+    #[Url]
     public string $tab = 'personal';
 
     /** @var array<string, string> */
@@ -84,7 +91,7 @@ class ProfileEdit extends Component
         ]);
 
         if ($this->employee->photo_path) {
-            \Illuminate\Support\Facades\Storage::disk('local')->delete($this->employee->photo_path);
+            Storage::disk('local')->delete($this->employee->photo_path);
         }
         $this->employee->update(['photo_path' => $this->photo->store('photos/'.$this->employee->company_id, 'local')]);
         $this->reset('photo');
@@ -94,7 +101,7 @@ class ProfileEdit extends Component
     public function removePhoto(): void
     {
         if ($this->employee->photo_path) {
-            \Illuminate\Support\Facades\Storage::disk('local')->delete($this->employee->photo_path);
+            Storage::disk('local')->delete($this->employee->photo_path);
             $this->employee->update(['photo_path' => null]);
         }
         session()->flash('status', 'Profile photo removed.');
@@ -249,7 +256,8 @@ class ProfileEdit extends Component
         return $profile->submitted_at !== null && $this->isSelf();
     }
 
-    private function profile(): EmployeeProfile    {
+    private function profile(): EmployeeProfile
+    {
         return $this->employee->profileRecord();
     }
 
@@ -266,10 +274,10 @@ class ProfileEdit extends Component
                     $r[] = 'url';
                 }
                 if ($type === 'phone') {
-                    $r[] = new \App\Rules\PhoneNumber;
+                    $r[] = new PhoneNumber;
                 }
                 if (in_array($key, ['full_legal_name', 'preferred_name', 'emergency_name'], true)) {
-                    $r[] = new \App\Rules\PersonName;
+                    $r[] = new PersonName;
                 }
                 if ($requireFields && $required) {
                     $r[0] = 'required';
@@ -367,7 +375,7 @@ class ProfileEdit extends Component
             // Replaced or removed files are deleted for good once the new version is saved.
             $profile->refresh()->pruneFiles($before);
             if ($profile->submitted_at) {
-                \App\Models\AuditLog::record('Profile edited by HR', 'Employee', $this->employee->employee_code.' '.$this->employee->display_name, ['section' => EmployeeProfile::SECTIONS[$this->tab]]);
+                AuditLog::record('Profile edited by HR', 'Employee', $this->employee->employee_code.' '.$this->employee->display_name, ['section' => EmployeeProfile::SECTIONS[$this->tab]]);
             }
         }
 
@@ -406,7 +414,7 @@ class ProfileEdit extends Component
                 'employee_id' => $this->employee->id, 'reason' => trim($this->reason), 'changes' => $changes,
             ]);
             $this->reset('reason');
-            session()->flash('status', 'Change request sent to HR for review.');
+            session()->flash('status', 'Change request sent to '.$this->employee->approverLabel().' for review.');
 
             return;
         }
@@ -509,7 +517,7 @@ class ProfileEdit extends Component
     {
         $this->idNumber = strtoupper(trim($this->idNumber));
         $this->validate([
-            'idType' => [$strict ? 'required' : 'nullable', \Illuminate\Validation\Rule::in(array_keys(EmployeeProfile::ID_TYPES))],
+            'idType' => [$strict ? 'required' : 'nullable', Rule::in(array_keys(EmployeeProfile::ID_TYPES))],
             'idNumber' => [$strict ? 'required' : 'nullable', 'string', 'max:50', 'regex:/^[A-Z0-9\- ]+$/'],
             'idDocument' => [$strict && ! $profile->submitted_at && ! $profile->id_document_path ? 'required' : 'nullable', 'file', 'mimes:pdf,png,jpg,jpeg', 'max:10240'],
         ], [
@@ -575,7 +583,7 @@ class ProfileEdit extends Component
         $profile->save();
         // The replaced NID / passport copy is no longer needed.
         if ($replaced && $replaced !== $profile->id_document_path) {
-            \Illuminate\Support\Facades\Storage::disk('local')->delete($replaced);
+            Storage::disk('local')->delete($replaced);
         }
         session()->flash('status', 'Documents saved.');
     }
@@ -592,6 +600,7 @@ class ProfileEdit extends Component
 
         return $parts ? implode('; ', $parts) : 'None';
     }
+
     /** @param array<int, array<string, mixed>> $rows */
     private function summarise(?array $rows, string $a, string $b): string
     {
@@ -617,7 +626,7 @@ class ProfileEdit extends Component
             'employee_id' => $this->employee->id, 'reason' => trim($this->reason), 'changes' => $changes,
         ]);
         $this->reset('reason');
-        session()->flash('status', 'Change request sent to HR for review.');
+        session()->flash('status', 'Change request sent to '.$this->employee->approverLabel().' for review.');
     }
 
     /** Last step: save the Documents tab and submit the whole profile in one go. */
@@ -693,10 +702,10 @@ class ProfileEdit extends Component
         }
         // Documents waiting for the employee's own details go out now, unless HR first checks what was submitted.
         if (! $this->employee->changeRequests()->where('status', 'pending')->exists()) {
-            app(\App\Services\DocumentService::class)->releaseWaiting($this->employee);
+            app(DocumentService::class)->releaseWaiting($this->employee);
         }
-        \App\Models\AuditLog::record('Profile submission', 'Employee', $this->employee->employee_code.' '.$this->employee->display_name, ['status' => ['from' => 'Draft', 'to' => 'Submitted']]);
-        session()->flash('status', $this->isSelf() ? 'Profile submitted. HR has been notified to review it; later changes also need HR approval.' : 'Profile marked as submitted.');
+        AuditLog::record('Profile submission', 'Employee', $this->employee->employee_code.' '.$this->employee->display_name, ['status' => ['from' => 'Draft', 'to' => 'Submitted']]);
+        session()->flash('status', $this->isSelf() ? 'Profile submitted. '.ucfirst($this->employee->approverLabel()).' has been notified to review it; later changes also need their approval.' : 'Profile marked as submitted.');
 
         return $this->redirectRoute('employees.show', $this->employee, navigate: true);
     }

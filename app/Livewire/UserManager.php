@@ -291,6 +291,7 @@ class UserManager extends Component
                 'chosenRole' => $role,
                 'conflict' => $single && $role ? $this->conflictNote($single, $role) : null,
                 'sole' => app(AccessApprovals::class)->soleSuperAdmin($me),
+                'approvers' => app(AccessApprovals::class)->approversFor($me)->where('is_active', true)->pluck('name'),
             ];
         }
         if ($this->panel === 'details' && $this->detailsId) {

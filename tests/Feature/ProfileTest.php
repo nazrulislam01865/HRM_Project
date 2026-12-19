@@ -4,14 +4,17 @@ use App\Livewire\ProfileChangeReview;
 use App\Livewire\ProfileEdit;
 use App\Livewire\ProfileView;
 use App\Models\Company;
+use App\Models\Department;
 use App\Models\Employee;
+use App\Models\Position;
 use App\Models\ProfileChangeRequest;
+use Illuminate\Http\UploadedFile;
 use Livewire\Livewire;
 
 function employeeFor($user, $company, string $code = 'EMP-001'): Employee
 {
-    $dept = App\Models\Department::withoutGlobalScopes()->create(['company_id' => $company->id, 'name' => 'D'.uniqid()]);
-    $pos = App\Models\Position::withoutGlobalScopes()->create(['company_id' => $company->id, 'department_id' => $dept->id, 'name' => 'P']);
+    $dept = Department::withoutGlobalScopes()->create(['company_id' => $company->id, 'name' => 'D'.uniqid()]);
+    $pos = Position::withoutGlobalScopes()->create(['company_id' => $company->id, 'department_id' => $dept->id, 'name' => 'P']);
 
     return Employee::withoutGlobalScopes()->create([
         'company_id' => $company->id, 'employee_code' => $code, 'display_name' => 'Li Wei', 'work_email' => uniqid().'@x.com',
@@ -67,16 +70,22 @@ test('the employee completes each section and submits', function () use ($person
     $c->set('noEmployment', true)->call('saveAndContinue')->assertSet('tab', 'documents');
     $c->call('saveAndContinue')->assertHasErrors('idDocument');
 
-    $c->set('idDocument', Illuminate\Http\UploadedFile::fake()->create('id.pdf', 100, 'application/pdf'))
+    $c->set('idDocument', UploadedFile::fake()->create('id.pdf', 100, 'application/pdf'))
         ->call('saveAndContinue')->assertHasErrors(['idType', 'idNumber']);
     $c->set('idType', 'NID')->set('idNumber', '1990 1234-567')
-        ->set('idDocument', Illuminate\Http\UploadedFile::fake()->create('id.pdf', 100, 'application/pdf'))
+        ->set('idDocument', UploadedFile::fake()->create('id.pdf', 100, 'application/pdf'))
         ->call('saveAndContinue')->assertHasNoErrors();
     expect($employee->fresh()->profile->id_document_type)->toBe('NID');
     $c->call('submitProfile')->assertHasNoErrors();
 
     $employee->refresh();
-    expect($employee->profile->submitted_at)->not->toBeNull()->and($employee->onboardingPercent())->toBe(100);
+    // Every section is complete, but no HR document is assigned yet, so onboarding is not 100%.
+    $sections = $employee->sectionProgress();
+    expect($employee->profile->submitted_at)->not->toBeNull()
+        ->and($sections['personal']['percent'])->toBe(100)->and($sections['education']['note'])->toBe('Nothing to add')
+        ->and($sections['documents']['percent'])->toBe(100)->and($sections['hr_documents']['note'])->toBe('None assigned yet')
+        ->and($employee->onboardingSteps()['Accept HR documents'])->toBeFalse()
+        ->and($employee->onboardingPercent())->toBeLessThan(100);
 });
 
 test('required personal fields are enforced when saving the section', function () {
@@ -97,7 +106,7 @@ test('a bad ID document type is rejected', function () {
     test()->actingAs($me);
 
     Livewire::test(ProfileEdit::class, ['employee' => $employee])->set('tab', 'documents')
-        ->set('idDocument', Illuminate\Http\UploadedFile::fake()->create('x.exe', 10))->call('saveDraft')
+        ->set('idDocument', UploadedFile::fake()->create('x.exe', 10))->call('saveDraft')
         ->assertHasErrors('idDocument');
 });
 
@@ -114,7 +123,7 @@ test('after submission changes become a request that HR approves per field', fun
 
     expect($employee->fresh()->profile->data['present_city'])->toBe('C');
     $request = ProfileChangeRequest::first();
-    expect($request->status)->toBe('pending')->and($employee->fresh()->profileStatus())->toBe('Change awaiting HR');
+    expect($request->status)->toBe('pending')->and($employee->fresh()->profileStatus())->toBe('Change awaiting approval');
 
     test()->actingAs(makeUser($company, ['profile-changes.review']));
     Livewire::test(ProfileChangeReview::class)->call('decide', $request->id, 'approved')->assertHasErrors('selected.'.$request->id);
@@ -145,9 +154,6 @@ test('users without the review permission cannot open the review or checklist pa
     test()->get('/onboarding')->assertForbidden();
 });
 
-
-
-
 test('certificates and previous-job letters can be uploaded per row and opened only by allowed users', function () {
     Storage::fake('local');
     $company = Company::create(['name' => 'A', 'code' => 'A']);
@@ -159,17 +165,17 @@ test('certificates and previous-job letters can be uploaded per row and opened o
         ->set('education.0.degree', 'BBA')->set('education.0.institution', 'Dhaka College')->set('education.0.field', 'Management')
         ->set('education.0.start_year', '2015')->set('education.0.end_year', '2019')->set('education.0.location', 'Dhaka')
         ->set('education.0.grade', 'CGPA 3.6')->set('education.0.activities', 'Debate club')
-        ->set('eduFile.0', Illuminate\Http\UploadedFile::fake()->create('degree.pdf', 50, 'application/pdf'))
+        ->set('eduFile.0', UploadedFile::fake()->create('degree.pdf', 50, 'application/pdf'))
         ->assertHasNoErrors();
     expect($c->get('education')[0]['files'][0]['name'])->toBe('degree.pdf');
-    $c->set('eduFile.0', Illuminate\Http\UploadedFile::fake()->create('virus.exe', 5))->assertHasErrors('eduFile.0');
+    $c->set('eduFile.0', UploadedFile::fake()->create('virus.exe', 5))->assertHasErrors('eduFile.0');
     $c->call('saveAndContinue')->assertHasNoErrors();
 
     $c->call('addEmployment')->set('employment.0.company', 'Acme')->set('employment.0.title', 'Clerk')->set('employment.0.start_date', '2020-01-01')
         ->set('empKind.0', 'Payslip')
-        ->set('empFile.0', Illuminate\Http\UploadedFile::fake()->create('payslip.pdf', 50, 'application/pdf'))
+        ->set('empFile.0', UploadedFile::fake()->create('payslip.pdf', 50, 'application/pdf'))
         ->call('saveAndContinue')->assertHasNoErrors();
-    $c->set('attachmentFile.resume', Illuminate\Http\UploadedFile::fake()->create('cv.pdf', 50, 'application/pdf'))->call('saveDraft');
+    $c->set('attachmentFile.resume', UploadedFile::fake()->create('cv.pdf', 50, 'application/pdf'))->call('saveDraft');
 
     $profile = $employee->fresh()->profile;
     expect($profile->employment[0]['files'][0]['kind'])->toBe('Payslip')
@@ -194,7 +200,7 @@ test('after submission a new passport goes to HR and is applied on approval', fu
 
     Livewire::test(ProfileEdit::class, ['employee' => $employee->fresh()])->call('setTab', 'documents')
         ->set('idType', 'Passport')->set('idNumber', 'a1234567')->set('reason', 'Got a passport')
-        ->set('idDocument', Illuminate\Http\UploadedFile::fake()->create('passport.pdf', 50, 'application/pdf'))
+        ->set('idDocument', UploadedFile::fake()->create('passport.pdf', 50, 'application/pdf'))
         ->call('saveAndContinue')->assertHasNoErrors();
     expect($employee->fresh()->profile->id_document_type)->toBe('NID');
 
@@ -246,7 +252,7 @@ test('submitting a profile sends HR one review item and a notification; rejectin
     $c->set('data', $personal + array_fill_keys(array_keys(array_merge(...array_values(config('profile.sections')))), ''))->call('saveAndContinue');
     $c->set('noEducation', true)->call('saveAndContinue')->set('noEmployment', true)->call('saveAndContinue')->assertSet('tab', 'documents')->assertSee('Save and submit for review');
     $c->set('idType', 'NID')->set('idNumber', '123')
-        ->set('idDocument', Illuminate\Http\UploadedFile::fake()->create('id.pdf', 50, 'application/pdf'))
+        ->set('idDocument', UploadedFile::fake()->create('id.pdf', 50, 'application/pdf'))
         ->call('saveAndSubmit')->assertHasNoErrors();
 
     $request = ProfileChangeRequest::firstOrFail();
@@ -273,9 +279,32 @@ test('a replaced ID file is deleted once the new one is saved', function () {
     test()->actingAs($me);
 
     Livewire::test(ProfileEdit::class, ['employee' => $employee->fresh()])->call('setTab', 'documents')
-        ->set('idDocument', Illuminate\Http\UploadedFile::fake()->create('new.jpg', 50, 'image/jpeg'))
+        ->set('idDocument', UploadedFile::fake()->create('new.jpg', 50, 'image/jpeg'))
         ->assertSee('is ready but not saved yet')->assertSee('New file not saved')->call('saveDraft')->assertHasNoErrors()
         ->assertDontSee('New file not saved')->assertSee('new.jpg');
     expect($employee->fresh()->profile->id_document_name)->toBe('new.jpg');
     Storage::disk('local')->assertMissing('id-documents/old.pdf');
+});
+
+test('each profile section shows its own progress, so a half-filled section is not complete', function () {
+    $company = Company::create(['name' => 'Acme', 'code' => 'ACME']);
+    $user = makeUser($company, ['profile.self']);
+    $employee = employeeFor($user, $company);
+    $profile = $employee->profileRecord();
+    $profile->update(['data' => ['full_legal_name' => 'Pritha Saha', 'personal_email' => 'p@x.com'], 'education' => [['institution' => 'DU', 'degree' => 'BSc']]]);
+
+    $sections = $employee->fresh()->sectionProgress();
+    expect($sections['personal']['percent'])->toBeGreaterThan(0)->toBeLessThan(100)
+        ->and($sections['education']['percent'])->toBeGreaterThan(0)->toBeLessThan(100)
+        ->and($sections['employment']['note'])->toBe('Not started')
+        ->and($employee->fresh()->onboardingSteps()['Personal Information'])->toBeFalse();
+});
+
+it('names the real approver instead of HR on a Super Admin profile', function () {
+    $company = Company::create(['name' => 'A', 'code' => 'A']);
+    $super = makeUser($company, ['profile.self']);
+    $super->role->forceFill(['is_system' => true])->save();
+    $employee = employeeFor($super->fresh(), $company);
+
+    expect($employee->fresh()->approverLabel())->not->toBe('HR')->not->toBeEmpty();
 });

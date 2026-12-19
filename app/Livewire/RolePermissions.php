@@ -240,6 +240,7 @@ class RolePermissions extends Component
             'lastChange' => $lastChange,
             'dirty' => $this->isDirty(),
             'sole' => app(AccessApprovals::class)->soleSuperAdmin(auth()->user()),
+            'approvers' => app(AccessApprovals::class)->approversFor(auth()->user())->where('is_active', true)->pluck('name'),
         ]);
     }
 

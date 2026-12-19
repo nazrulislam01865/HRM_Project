@@ -21,7 +21,7 @@
 
     @if (session('status'))<div class="mb-4 rounded-md border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-800" role="status">{{ session('status') }}</div>@endif
 
-    <div @class(['grid items-start gap-4', 'xl:grid-cols-[minmax(0,1fr)_22rem]' => $panelOpen])>
+    <div class="grid items-start gap-4">
         <div class="min-w-0">
             <section class="card mb-4 p-4" aria-label="Filters">
                 <div class="grid gap-3 sm:grid-cols-3">
@@ -65,12 +65,12 @@
                                     <th scope="col" class="th w-10"><input type="checkbox" wire:click="selectPage" class="h-4 w-4 accent-[var(--brand)]" aria-label="Select everyone on this page"></th>
                                 @endcan
                                 <th scope="col" class="th">Employee</th>
-                                <th scope="col" class="th">Department &amp; Designation</th>
-                                <th scope="col" class="th">Primary Reporting Manager (Line Manager)</th>
-                                <th scope="col" class="th">Secondary / Dotted-Line Manager</th>
-                                <th scope="col" class="th">Effective Date</th>
+                                <th scope="col" class="th whitespace-nowrap">Department</th>
+                                <th scope="col" class="th whitespace-nowrap">Line manager</th>
+                                <th scope="col" class="th whitespace-nowrap">Dotted-line</th>
+                                <th scope="col" class="th whitespace-nowrap">Effective</th>
                                 <th scope="col" class="th">Status</th>
-                                <th scope="col" class="th">Actions</th>
+                                <th scope="col" class="th"><span class="sr-only">Actions</span></th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-slate-100">
@@ -85,11 +85,11 @@
                                     </td>
                                     <td class="td" data-label="Department"><span>{{ $e->department?->name ?? '—' }}<span class="block text-xs text-slate-500">{{ $e->position?->name }}</span></span></td>
                                     <td class="td" data-label="Line manager">
-                                        @if ($e->manager)<span>{{ $e->manager->display_name }}<span class="block text-xs text-slate-500">({{ $e->manager->position?->name }})</span></span>
+                                        @if ($e->manager)<span>{{ $e->manager->display_name }}<span class="block text-xs text-slate-500">{{ $e->manager->position?->name }}</span></span>
                                         @else<span class="badge bg-amber-100 text-amber-800">Not set</span>@endif
                                     </td>
                                     <td class="td" data-label="Dotted-line">
-                                        @if ($e->secondaryManager)<span>{{ $e->secondaryManager->display_name }}<span class="block text-xs text-slate-500">({{ $e->secondaryManager->position?->name }})</span></span>
+                                        @if ($e->secondaryManager)<span>{{ $e->secondaryManager->display_name }}<span class="block text-xs text-slate-500">{{ $e->secondaryManager->position?->name }}</span></span>
                                         @else<span class="text-slate-500">None</span>@endif
                                     </td>
                                     <td class="td whitespace-nowrap" data-label="Effective">{{ $e->reporting_effective_date?->format('M d, Y') ?? '—' }}</td>
@@ -117,8 +117,8 @@
         </div>
 
         @if ($editing)
-            <x-dock-panel title="Update Reporting Line" close="close">
-                <form id="rl-form" wire:submit="save" class="space-y-5">
+            <x-side-panel title="Update Reporting Line" close="close">
+                <form id="rl-form" wire:submit="save" class="space-y-4">
                     <div class="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
                         <x-avatar :employee="$editing" size="h-12 w-12" />
                         <div class="min-w-0">
@@ -188,12 +188,12 @@
                     @endif
                 </form>
                 <x-slot:footer>
-                    <button type="submit" form="rl-form" class="btn-primary" wire:loading.attr="disabled" wire:target="save">Save Reporting Line</button>
                     <button type="button" wire:click="close" class="btn">Cancel</button>
+                    <button type="submit" form="rl-form" class="btn-primary" wire:loading.attr="disabled" wire:target="save">Save Reporting Line</button>
                 </x-slot:footer>
-            </x-dock-panel>
+            </x-side-panel>
         @elseif ($mode === 'pick')
-            <x-dock-panel title="Assign Reporting Manager" subtitle="Choose who you want to set a manager for." close="close">
+            <x-side-panel title="Assign Reporting Manager" subtitle="Choose who you want to set a manager for." close="close">
                 <label class="label" for="rl-pick">Employee</label>
                 <select id="rl-pick" wire:model.live="pickId" class="input">
                     <option value="">Choose an employee</option>
@@ -201,10 +201,10 @@
                 </select>
                 <p class="mt-2 text-xs text-slate-500">To give several people the same manager, tick them in the list first and press the button again.</p>
                 <x-slot:footer><button type="button" wire:click="close" class="btn">Cancel</button></x-slot:footer>
-            </x-dock-panel>
+            </x-side-panel>
         @elseif ($mode === 'bulk')
-            <x-dock-panel title="Assign Reporting Manager" :subtitle="count($selected).' selected'" close="close">
-                <form id="rl-bulk" wire:submit="saveBulk" class="space-y-5">
+            <x-side-panel title="Assign Reporting Manager" :subtitle="count($selected).' selected'" close="close">
+                <form id="rl-bulk" wire:submit="saveBulk" class="space-y-4">
                     <p class="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">{{ $selectedPeople->implode(', ') }}</p>
                     <div>
                         <label class="label" for="rlb-manager">Primary Reporting Manager (Line Manager) <span class="text-red-600" aria-hidden="true">*</span></label>
@@ -227,10 +227,10 @@
                     </div>
                 </form>
                 <x-slot:footer>
-                    <button type="submit" form="rl-bulk" class="btn-primary" wire:loading.attr="disabled" wire:target="saveBulk">Save Reporting Line</button>
                     <button type="button" wire:click="close" class="btn">Cancel</button>
+                    <button type="submit" form="rl-bulk" class="btn-primary" wire:loading.attr="disabled" wire:target="saveBulk">Save Reporting Line</button>
                 </x-slot:footer>
-            </x-dock-panel>
+            </x-side-panel>
         @endif
     </div>
 </div>

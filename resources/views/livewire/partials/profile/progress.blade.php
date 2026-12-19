@@ -1,44 +1,38 @@
-{{-- Onboarding progress card. Needs: $employee, $steps, $percent. Each section has its own bar, measured from what is saved. --}}
-@php $sections = $employee->sectionProgress(); @endphp
-<section class="card mt-5">
-    <div class="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 class="font-semibold text-slate-900">Onboarding progress</h3>
-        <p class="text-sm text-slate-600">{{ $percent }}% complete · {{ count(array_filter($steps)) }} of {{ count($steps) }} steps · Due {{ $employee->deadline()->format('j M Y') }}</p>
-    </div>
-    <progress class="progress mb-4 mt-2" value="{{ $percent }}" max="100" aria-label="Overall onboarding progress">{{ $percent }}%</progress>
-
-    <ul class="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-        @foreach ($sections as $key => $s)
-            @php $full = $s['total'] > 0 && $s['done'] >= $s['total']; @endphp
-            <li>
-                <div class="mb-1 flex items-center justify-between gap-2 text-sm">
-                    <span class="flex min-w-0 items-center gap-1.5 font-medium {{ $full ? 'text-slate-900' : 'text-slate-700' }}">
-                        @if ($full)
-                            <svg class="h-4 w-4 shrink-0 text-emerald-600" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.857-9.809a.75.75 0 00-1.214-.882l-3.483 4.79-1.88-1.88a.75.75 0 10-1.06 1.061l2.5 2.5a.75.75 0 001.137-.089l4-5.5z" clip-rule="evenodd"/></svg>
-                        @endif
-                        <span class="truncate">{{ $s['label'] }}</span>
-                    </span>
-                    <span class="shrink-0 text-xs font-semibold {{ $full ? 'text-emerald-700' : 'text-slate-600' }}">{{ $s['percent'] }}%</span>
+{{-- Onboarding progress strip: one compact row, one small bar per step, sticky under the top bar. Needs: $employee. --}}
+@php
+    $sections = $employee->sectionProgress();
+    $steps = $employee->onboardingSteps();
+    $items = [
+        ['label' => 'Account', 'percent' => ($steps['Activate account'] ?? false) ? 100 : 0, 'tip' => ($steps['Activate account'] ?? false) ? 'Account activated' : 'No login yet'],
+    ];
+    foreach (['personal' => 'Personal', 'education' => 'Education', 'employment' => 'Employment', 'documents' => 'Documents', 'hr_documents' => 'HR docs'] as $key => $short) {
+        if (isset($sections[$key])) {
+            $items[] = ['label' => $short, 'percent' => $sections[$key]['percent'], 'tip' => $sections[$key]['note'] ?? ($sections[$key]['done'].' of '.$sections[$key]['total'].' required filled')];
+        }
+    }
+    $items[] = ['label' => 'Submitted', 'percent' => ($steps['Submit profile'] ?? false) ? 100 : 0, 'tip' => ($steps['Submit profile'] ?? false) ? 'Profile submitted' : 'Not submitted yet'];
+    if (array_key_exists('Fix rejected profile changes', $steps)) {
+        $items[] = ['label' => 'Fixes', 'percent' => 0, 'tip' => 'Fix or decide on rejected changes'];
+    }
+@endphp
+<nav aria-label="Onboarding progress" class="sticky top-[3.7rem] z-10 -mx-1 mb-4 rounded-xl border border-slate-200 bg-white/95 px-3 py-2 shadow-sm backdrop-blur">
+    <ul class="flex items-stretch gap-3 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        @foreach ($items as $it)
+            @php $full = $it['percent'] >= 100; @endphp
+            <li class="min-w-[4.75rem] flex-1" title="{{ $it['tip'] }}">
+                <div class="mb-1 flex items-center justify-between gap-1 text-[11px] leading-none">
+                    <span class="truncate font-medium {{ $full ? 'text-slate-900' : 'text-slate-600' }}">{{ $it['label'] }}</span>
+                    @if ($full)
+                        <svg class="h-3.5 w-3.5 shrink-0 text-emerald-600" viewBox="0 0 20 20" fill="currentColor" aria-label="Complete"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 010 1.4l-7.5 7.5a1 1 0 01-1.4 0L3.3 9.7a1 1 0 011.4-1.4l3.8 3.8 6.8-6.8a1 1 0 011.4 0z" clip-rule="evenodd"/></svg>
+                    @else
+                        <span class="shrink-0 font-semibold text-slate-500">{{ $it['percent'] }}%</span>
+                    @endif
                 </div>
-                <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-label="{{ $s['label'] }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $s['percent'] }}">
-                    <div class="h-full rounded-full {{ $full ? 'bg-emerald-500' : 'bg-[var(--brand)]' }}" style="width: {{ $s['percent'] }}%"></div>
+                <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-label="{{ $it['label'] }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $it['percent'] }}">
+                    <div class="h-full rounded-full {{ $full ? 'bg-emerald-500' : 'bg-[var(--brand)]' }}" style="width: {{ $it['percent'] }}%"></div>
                 </div>
-                <p class="mt-1 text-xs text-slate-500">
-                    {{ $s['note'] ?? ($full ? 'Complete' : $s['done'].' of '.$s['total'].' required filled') }}
-                </p>
             </li>
         @endforeach
+        <li class="hidden shrink-0 self-center border-l border-slate-200 pl-3 text-[11px] leading-tight text-slate-500 lg:block">Due<br><span class="font-semibold text-slate-700">{{ $employee->deadline()->format('j M Y') }}</span></li>
     </ul>
-
-    @php $other = collect($steps)->except(['Personal Information', 'Education', 'Employment History', 'Documents', 'Accept HR documents']); @endphp
-    @if ($other->isNotEmpty())
-        <ul class="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3 text-xs">
-            @foreach ($other as $label => $done)
-                <li class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 {{ $done ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600' }}">
-                    <span class="h-1.5 w-1.5 rounded-full {{ $done ? 'bg-emerald-500' : 'bg-slate-400' }}" aria-hidden="true"></span>
-                    {{ $label }}{{ $done ? '' : ' – not yet' }}
-                </li>
-            @endforeach
-        </ul>
-    @endif
-</section>
+</nav>

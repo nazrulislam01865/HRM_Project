@@ -18,6 +18,7 @@
     @error('submit') <div class="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{{ $message }}</div> @enderror
 
     @include('livewire.partials.profile.header', ['mode' => 'edit'])
+    @include('livewire.partials.profile.progress')
 
     @php
         $order = ['personal', 'education', 'employment', 'documents'];
@@ -353,6 +354,4 @@
         @error('submit') <p class="error mt-2">{{ $message }}</p> @enderror
     </form>
     @endif
-
-    @include('livewire.partials.profile.progress')
 </div>

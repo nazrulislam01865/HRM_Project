@@ -97,16 +97,16 @@
         <div x-show="drawer" x-cloak @click="drawer = false" class="fixed inset-0 z-30 bg-black/40 md:hidden"></div>
         <aside :class="drawer ? 'translate-x-0' : '-translate-x-full md:translate-x-0'" :data-collapsed="collapsed" @if ($navCollapsed) data-collapsed="true" @endif
                class="nav-aside fixed inset-y-0 left-0 z-40 flex h-screen w-72 shrink-0 flex-col bg-brand-dark text-slate-300 shadow-xl transition-transform md:sticky md:top-0 md:transition-all">
-            <div class="flex items-center justify-between gap-2 px-4 py-4">
-                <a href="{{ route('dashboard') }}" class="flex min-w-0 items-center gap-3 text-white">
+            <div class="nav-brand flex items-center justify-between gap-2 px-4 py-4">
+                <a href="{{ route('dashboard') }}" class="nav-brand-link flex min-w-0 items-center gap-3 text-white">
                     @if ($company?->logo_path)
-                        <img src="{{ asset('storage/'.$company->logo_path) }}" alt="" class="h-9 w-9 shrink-0 rounded-xl object-cover">
+                        <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white p-1 shadow-sm ring-1 ring-white/20"><img src="{{ asset('storage/'.$company->logo_path) }}" alt="" class="h-full w-full object-contain"></span>
                     @else
-                        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand text-sm font-bold">{{ strtoupper(substr($company?->name ?? 'HR', 0, 2)) }}</span>
+                        <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand text-sm font-bold shadow-sm">{{ strtoupper(substr($company?->name ?? 'HR', 0, 2)) }}</span>
                     @endif
                     <span data-nav-label class="truncate text-[15px] font-semibold tracking-tight">{{ $company?->name ?? 'HRMS Workspace' }}</span>
                 </a>
-                <button type="button" @click="collapsed = !collapsed" class="hidden h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white md:flex" aria-label="Collapse sidebar">
+                <button type="button" @click="collapsed = !collapsed" class="absolute -right-3 top-6 z-50 hidden h-6 w-6 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-md transition hover:scale-110 hover:text-slate-900 md:flex" aria-label="Collapse sidebar">
                     <svg class="h-4 w-4 transition-transform" @if ($navCollapsed) data-rot @endif :data-rot="collapsed" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
                 </button>
                 <button type="button" @click="drawer = false" class="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white md:hidden" aria-label="Close menu">

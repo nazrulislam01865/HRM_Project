@@ -2,6 +2,9 @@
 
 namespace App\Livewire;
 
+use App\Models\AuditLog;
+use App\Support\RequiresPermission;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 
@@ -31,34 +34,36 @@ class CompanySetup extends Component
     }
 
     /** The logo uploads and is stored immediately, ahead of the rest of the form. */
-    #[\App\Support\RequiresPermission('company.update')]
+    #[RequiresPermission('company.update')]
     public function saveLogo(): void
     {
         $this->validate(['logo' => 'required|image|max:1024']);
 
         $company = auth()->user()->company;
         if ($company->logo_path) {
-            \Illuminate\Support\Facades\Storage::disk('public')->delete($company->logo_path);
+            Storage::disk('public')->delete($company->logo_path);
         }
         $company->update(['logo_path' => $this->logo->store('logos', 'public')]);
         $this->logoPath = $company->logo_path;
         $this->reset('logo');
+        $this->dispatch('logo-changed', url: asset('storage/'.$company->logo_path));
         session()->flash('status', 'Logo updated.');
     }
 
-    #[\App\Support\RequiresPermission('company.update')]
+    #[RequiresPermission('company.update')]
     public function removeLogo(): void
     {
         $company = auth()->user()->company;
         if ($company->logo_path) {
-            \Illuminate\Support\Facades\Storage::disk('public')->delete($company->logo_path);
+            Storage::disk('public')->delete($company->logo_path);
             $company->update(['logo_path' => null]);
         }
         $this->logoPath = null;
+        $this->dispatch('logo-changed', url: null);
         session()->flash('status', 'Logo removed.');
     }
 
-    #[\App\Support\RequiresPermission('company.update')]
+    #[RequiresPermission('company.update')]
     public function save()
     {
         $this->validate([
@@ -76,7 +81,7 @@ class CompanySetup extends Component
         $company->fill($data);
         $changed = collect($company->getDirty())->map(fn ($v, $k) => ['from' => $company->getOriginal($k), 'to' => $v])->all();
         $company->save();
-        \App\Models\AuditLog::record('Company settings updated', 'Company', $company->name, $changed);
+        AuditLog::record('Company settings updated', 'Company', $company->name, $changed);
 
         // Reload so the layout picks up the new theme.
         return $this->redirectRoute('company', navigate: false);

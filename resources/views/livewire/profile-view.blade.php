@@ -17,6 +17,7 @@
     @endif
 
     @include('livewire.partials.profile.header', ['mode' => 'view'])
+    @include('livewire.partials.profile.progress')
     @include('livewire.partials.profile.tabs', ['mode' => 'view'])
 
     @if ($tab === 'personal')
@@ -140,6 +141,4 @@
     @else
         @include('livewire.partials.profile.history')
     @endif
-
-    @include('livewire.partials.profile.progress')
 </div>

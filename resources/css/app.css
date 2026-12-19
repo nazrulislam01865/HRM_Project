@@ -107,6 +107,7 @@
 @media (min-width: 48rem) {
     .nav-aside[data-collapsed] { width: 72px; }
     .nav-aside[data-collapsed] [data-nav-label] { display: none !important; }
+    .nav-aside[data-collapsed] .nav-brand { justify-content: center; padding-inline: 0; }
 }
 
 /* Reserve the scrollbar space so pages with and without a scrollbar line up the same. */

@@ -3,19 +3,19 @@
     $sections = $employee->sectionProgress();
     $steps = $employee->onboardingSteps();
     $items = [
-        ['label' => 'Account', 'percent' => ($steps['Activate account'] ?? false) ? 100 : 0, 'tip' => ($steps['Activate account'] ?? false) ? 'Account activated' : 'No login yet'],
+        ['label' => \App\Support\Ui::t('progress', 'Account'), 'percent' => ($steps['Activate account'] ?? false) ? 100 : 0, 'tip' => ($steps['Activate account'] ?? false) ? 'Account activated' : 'No login yet'],
     ];
-    foreach (['personal' => 'Personal', 'education' => 'Education', 'employment' => 'Employment', 'documents' => 'Documents', 'hr_documents' => 'HR docs'] as $key => $short) {
+    foreach (['personal' => \App\Support\Ui::t('progress', 'Personal'), 'education' => \App\Support\Ui::t('progress', 'Education'), 'employment' => \App\Support\Ui::t('progress', 'Employment'), 'documents' => \App\Support\Ui::t('progress', 'Documents'), 'hr_documents' => \App\Support\Ui::t('progress', 'HR docs')] as $key => $short) {
         if (isset($sections[$key])) {
             $items[] = ['label' => $short, 'percent' => $sections[$key]['percent'], 'tip' => $sections[$key]['note'] ?? ($sections[$key]['done'].' of '.$sections[$key]['total'].' required filled')];
         }
     }
-    $items[] = ['label' => 'Submitted', 'percent' => ($steps['Submit profile'] ?? false) ? 100 : 0, 'tip' => ($steps['Submit profile'] ?? false) ? 'Profile submitted' : 'Not submitted yet'];
+    $items[] = ['label' => \App\Support\Ui::t('progress', 'Submitted'), 'percent' => ($steps['Submit profile'] ?? false) ? 100 : 0, 'tip' => ($steps['Submit profile'] ?? false) ? 'Profile submitted' : 'Not submitted yet'];
     if (array_key_exists('Fix rejected profile changes', $steps)) {
-        $items[] = ['label' => 'Fixes', 'percent' => 0, 'tip' => 'Fix or decide on rejected changes'];
+        $items[] = ['label' => \App\Support\Ui::t('progress', 'Fixes'), 'percent' => 0, 'tip' => 'Fix or decide on rejected changes'];
     }
 @endphp
-<nav aria-label="Onboarding progress" class="sticky top-[3.7rem] z-10 -mx-1 mb-4 rounded-xl border border-slate-200 bg-white/95 px-3 py-2 shadow-sm backdrop-blur">
+<nav aria-label="{{ \App\Support\Ui::t('progress', 'Onboarding progress') }}" class="sticky top-[3.7rem] z-10 -mx-1 mb-4 rounded-xl border border-slate-200 bg-white/95 px-3 py-2 shadow-sm backdrop-blur">
     <ul class="flex items-stretch gap-3 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         @foreach ($items as $it)
             @php $full = $it['percent'] >= 100; @endphp
@@ -33,6 +33,6 @@
                 </div>
             </li>
         @endforeach
-        <li class="hidden shrink-0 self-center border-l border-slate-200 pl-3 text-[11px] leading-tight text-slate-500 lg:block">Due<br><span class="font-semibold text-slate-700">{{ $employee->deadline()->format('j M Y') }}</span></li>
+        <li class="hidden shrink-0 self-center border-l border-slate-200 pl-3 text-[11px] leading-tight text-slate-500 lg:block">{{ \App\Support\Ui::t('progress', 'Due') }}<br><span class="font-semibold text-slate-700">{{ $employee->deadline()->format('j M Y') }}</span></li>
     </ul>
 </nav>

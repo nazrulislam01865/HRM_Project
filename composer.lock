@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "2f038dedb92d47813665ff6a960e39ba",
+    "content-hash": "ff57f53e4cc6093a21e9558586924b0b",
     "packages": [
         {
             "name": "barryvdh/laravel-dompdf",
@@ -1310,6 +1310,74 @@
             ],
             "time": "2026-08-24T17:13:02+00:00",
             "published-time": "2026-08-24T17:13:22+00:00"
+        },
+        {
+            "name": "itqan/api-gateway",
+            "version": "1.0.0",
+            "dist": {
+                "type": "path",
+                "url": "packages/api-gateway",
+                "reference": "f6f3440fd1ac219a82250a7dc4199c5110cd6426"
+            },
+            "require": {
+                "laravel/framework": "^12.0|^13.0",
+                "php": "^8.3"
+            },
+            "type": "library",
+            "extra": {
+                "laravel": {
+                    "providers": [
+                        "Itqan\\ApiGateway\\ApiGatewayServiceProvider"
+                    ]
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Itqan\\ApiGateway\\": "src/"
+                }
+            },
+            "license": [
+                "proprietary"
+            ],
+            "description": "One guarded way to call outside APIs from Laravel: time limits, retries with jitter, circuit breaker, monthly budget, call log and alerts (ITQAN API Integration Standard).",
+            "transport-options": {
+                "relative": true
+            }
+        },
+        {
+            "name": "itqan/translation-engine",
+            "version": "1.0.0",
+            "dist": {
+                "type": "path",
+                "url": "packages/translation-engine",
+                "reference": "80431e618d2df79323ad55a0c34ad0fd32223866"
+            },
+            "require": {
+                "ext-intl": "*",
+                "itqan/api-gateway": "^1.0",
+                "laravel/framework": "^12.0|^13.0",
+                "php": "^8.3"
+            },
+            "type": "library",
+            "extra": {
+                "laravel": {
+                    "providers": [
+                        "Itqan\\TranslationEngine\\TranslationEngineServiceProvider"
+                    ]
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Itqan\\TranslationEngine\\": "src/"
+                }
+            },
+            "license": [
+                "proprietary"
+            ],
+            "description": "Plug-in translation engine for Laravel: tracks source text, translates it in the background with AI (micro-batches, translation memory, glossary, review), serves it per language, and is configured per project with no project code inside.",
+            "transport-options": {
+                "relative": true
+            }
         },
         {
             "name": "laravel/framework",

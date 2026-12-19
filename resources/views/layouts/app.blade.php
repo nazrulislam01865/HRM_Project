@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ \App\Support\Ui::htmlLang() }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ config('app.name') }}</title>
-    @vite(['resources/css/app.css', 'resources/js/app.js'])
+    @vite(['resources/css/app.css', 'resources/js/app.js', 'resources/css/translation-admin.css'])
     @auth
         <link rel="stylesheet" href="{{ route('theme', ['v' => auth()->user()->company?->updated_at?->timestamp]) }}">
     @endauth
@@ -90,6 +90,7 @@
                 ['Access approvals', 'access-approvals', 'access.approve'],
                 ['Audit log', 'audit', 'audit.view'],
                 ['Sent emails', 'sent-emails', 'sent_emails.view'],
+                ['Translations', 'translation-engine.index', 'translations.update'],
             ]],
         ];
     @endphp
@@ -106,7 +107,7 @@
                     @endif
                     <span data-nav-label class="truncate text-[15px] font-semibold tracking-tight">{{ $company?->name ?? 'HRMS Workspace' }}</span>
                 </a>
-                <button type="button" @click="collapsed = !collapsed" class="absolute -right-3 top-6 z-50 hidden h-6 w-6 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-md transition hover:scale-110 hover:text-slate-900 md:flex" aria-label="Collapse sidebar">
+                <button type="button" @click="collapsed = !collapsed" class="absolute -right-3 top-6 z-50 hidden h-6 w-6 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-md transition hover:scale-110 hover:text-slate-900 md:flex" aria-label="{{ \App\Support\Ui::t('header', 'Collapse sidebar') }}">
                     <svg class="h-4 w-4 transition-transform" @if ($navCollapsed) data-rot @endif :data-rot="collapsed" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
                 </button>
                 <button type="button" @click="drawer = false" class="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white md:hidden" aria-label="Close menu">
@@ -157,9 +158,9 @@
                              x-init="$watch('g', v => document.cookie = 'nav_g_{{ $slug }}=' + (v ? 1 : 0) + ';path=/;max-age=31536000;samesite=lax')">
                             <button type="button" @click="collapsed && !drawer ? (collapsed = false, g = true) : g = !g"
                                     class="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[13px] font-medium transition hover:bg-white/10 hover:text-white {{ $current ? 'text-white' : '' }}"
-                                    :title="collapsed && !drawer ? '{{ $group['label'] }}' : null">
+                                    :title="collapsed && !drawer ? '{{ \App\Support\Ui::t('nav', $group['label']) }}' : null">
                                 <svg class="h-5 w-5 shrink-0 {{ $current ? 'text-brand brightness-150' : 'opacity-70 group-hover:opacity-100' }}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6"><path stroke-linecap="round" stroke-linejoin="round" d="{{ $icons[$group['icon']] }}"/></svg>
-                                <span data-nav-label class="flex-1 truncate">{{ $group['label'] }}</span>
+                                <span data-nav-label class="flex-1 truncate">{{ \App\Support\Ui::t('nav', $group['label']) }}</span>
                                 <svg data-nav-label class="h-4 w-4 shrink-0 opacity-60 transition-transform" :data-rot="g" @if ($open) data-rot @endif fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
                             </button>
                             <div x-show="g" data-nav-label @unless ($open) x-cloak @endunless class="mt-1 space-y-0.5 pb-2 pl-5">
@@ -170,20 +171,20 @@
                                         @php $section = $item[3]; @endphp
                                         <p class="mt-3 mb-1 flex items-center gap-2 px-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                                             <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="{{ $icons['users'] }}"/></svg>
-                                            {{ $section }}
+                                            {{ \App\Support\Ui::t('nav', $section) }}
                                         </p>
                                     @endif
                                     @if (! empty($item['children']))
                                         @php $inside = request()->routeIs(...$routesOf($item)); @endphp
                                         <a href="{{ route($item['children'][0][1]) }}" wire:navigate class="relative mt-1 flex items-center rounded-lg py-2 pl-5 pr-3 text-[13px] font-semibold transition {{ $inside ? 'text-white' : 'text-slate-300 hover:bg-white/5 hover:text-white' }}">
                                             <span class="absolute left-1.5 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full {{ $inside ? 'bg-white' : 'bg-white/25' }}"></span>
-                                            {{ $item[0] }}
+                                            {{ \App\Support\Ui::t('nav', $item[0]) }}
                                         </a>
                                         <div class="ml-4 space-y-0.5 border-l border-white/10 pl-2">
                                             @foreach ($item['children'] as $child)
                                                 @php $childActive = request()->routeIs($child[1], ...($child[2] ?? [])); @endphp
                                                 <a href="{{ route($child[1]) }}" wire:navigate @if ($childActive) aria-current="page" @endif
-                                                   class="block rounded-lg px-3 py-1.5 text-[13px] transition {{ $childActive ? 'bg-brand/90 font-semibold text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">{{ $child[0] }}</a>
+                                                   class="block rounded-lg px-3 py-1.5 text-[13px] transition {{ $childActive ? 'bg-brand/90 font-semibold text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">{{ \App\Support\Ui::t('nav', $child[0]) }}</a>
                                             @endforeach
                                         </div>
                                         @continue
@@ -192,7 +193,7 @@
                                        class="relative flex items-center rounded-lg py-2 pl-5 pr-3 text-[13px] transition {{ $active ? 'bg-brand/90 font-semibold text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}"
                                        @if ($active) aria-current="page" @endif>
                                         <span class="absolute left-1.5 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full {{ $active ? 'bg-white' : 'bg-white/25' }}"></span>
-                                        <span class="flex-1">{{ $item[0] }}</span>
+                                        <span class="flex-1">{{ \App\Support\Ui::t('nav', $item[0]) }}</span>
                                         @if ($item[1] === 'approvals' && $waitingApprovals > 0)
                                             <span class="ml-2 rounded-full bg-amber-400 px-1.5 py-0.5 text-[11px] font-bold leading-none text-slate-900" aria-label="{{ $waitingApprovals }} waiting">{{ $waitingApprovals }}</span>
                                         @endif
@@ -213,10 +214,10 @@
                     @endif
                     <div data-nav-label class="min-w-0 flex-1">
                         <p class="truncate text-[13px] font-medium text-white">{{ $user->name }}</p>
-                        <p class="truncate text-xs text-slate-400">{{ $user->role?->name ?? 'No role' }}</p>
+                        <p class="truncate text-xs text-slate-400">{{ $user->role?->name ?? \App\Support\Ui::t('header', 'No role') }}</p>
                     </div>
                     <form method="POST" action="{{ route('logout') }}" data-nav-label>@csrf
-                        <button class="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white" aria-label="Sign out" title="Sign out">
+                        <button class="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white" aria-label="{{ \App\Support\Ui::t('header', 'Sign out') }}" title="{{ \App\Support\Ui::t('header', 'Sign out') }}">
                             <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15M12 9l-3 3m0 0l3 3m-3-3h12.75"/></svg>
                         </button>
                     </form>
@@ -227,19 +228,28 @@
         <div class="min-w-0 flex-1">
             <header class="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur md:px-6">
                 <div class="flex min-w-0 items-center gap-2">
-                    <button type="button" @click="drawer = true" class="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300 md:hidden" aria-label="Open menu">
+                    <button type="button" @click="drawer = true" class="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300 md:hidden" aria-label="{{ \App\Support\Ui::t('header', 'Open menu') }}">
                         <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
                     </button>
-                    <span class="truncate text-sm font-semibold">Welcome, {{ $user->name }}</span>
+                    <span class="truncate text-sm font-semibold">{{ \App\Support\Ui::t('header', 'Welcome') }}, {{ $user->name }}</span>
                 </div>
                 <div class="relative flex items-center gap-2">
-                    <a href="{{ route('notifications') }}" wire:navigate class="relative flex h-9 w-9 items-center justify-center rounded-lg hover:bg-slate-100" aria-label="Notifications, {{ $unread }} unread">
+                    @php $langs = \App\Support\Ui::languages(); $here = \App\Support\Ui::current(); @endphp
+                    @if (count($langs) > 1)
+                        <form method="POST" action="{{ route('locale') }}" class="flex items-center rounded-lg bg-slate-100 p-0.5 text-xs font-semibold" aria-label="{{ \App\Support\Ui::t('header', 'Language') }}">@csrf
+                            @foreach ($langs as $lang)
+                                <button name="locale" value="{{ $lang['code'] }}" title="{{ $lang['name'] }}" lang="{{ $lang['code'] }}" @if ($lang['code'] === $here) aria-current="true" @endif
+                                        class="rounded-md px-2 py-1 transition {{ $lang['code'] === $here ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-900' }}">{{ $lang['code'] === 'en' ? 'EN' : $lang['short'] }}</button>
+                            @endforeach
+                        </form>
+                    @endif
+                    <a href="{{ route('notifications') }}" wire:navigate class="relative flex h-9 w-9 items-center justify-center rounded-lg hover:bg-slate-100" aria-label="{{ \App\Support\Ui::t('header', 'Notifications') }}, {{ $unread }}">
                         <svg class="h-5 w-5 text-slate-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6"><path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75v-.7V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0"/></svg>
                         @if ($unread > 0)
                             <span class="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-bold text-white">{{ $unread }}</span>
                         @endif
                     </a>
-                    <button type="button" @click="menu = !menu" class="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-slate-200 text-sm font-semibold" aria-label="Account menu">
+                    <button type="button" @click="menu = !menu" class="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-slate-200 text-sm font-semibold" aria-label="{{ \App\Support\Ui::t('header', 'Account menu') }}">
                         @if ($myEmployee?->photo_path)
                             <img src="{{ route('employees.photo', $myEmployee) }}" alt="" class="h-9 w-9 object-cover">
                         @else
@@ -247,11 +257,11 @@
                         @endif
                     </button>
                     <div x-show="menu" x-cloak @click.outside="menu = false" class="absolute right-0 top-11 z-10 w-48 rounded-lg border border-slate-200 bg-white p-2 text-sm shadow-lg">
-                        <p class="px-2 py-1 text-xs text-slate-500">{{ $user->role?->name ?? 'No role' }}</p>
-                        <a href="{{ route('my-profile') }}" wire:navigate class="block rounded px-2 py-1.5 hover:bg-slate-100">Profile</a>
-                        <a href="{{ route('account') }}" wire:navigate class="block rounded px-2 py-1.5 hover:bg-slate-100">Change password</a>
+                        <p class="px-2 py-1 text-xs text-slate-500">{{ $user->role?->name ?? \App\Support\Ui::t('header', 'No role') }}</p>
+                        <a href="{{ route('my-profile') }}" wire:navigate class="block rounded px-2 py-1.5 hover:bg-slate-100">{{ \App\Support\Ui::t('header', 'Profile') }}</a>
+                        <a href="{{ route('account') }}" wire:navigate class="block rounded px-2 py-1.5 hover:bg-slate-100">{{ \App\Support\Ui::t('header', 'Change password') }}</a>
                         <form method="POST" action="{{ route('logout') }}">@csrf
-                            <button class="w-full rounded px-2 py-1.5 text-left hover:bg-slate-100">Sign out</button>
+                            <button class="w-full rounded px-2 py-1.5 text-left hover:bg-slate-100">{{ \App\Support\Ui::t('header', 'Sign out') }}</button>
                         </form>
                     </div>
                 </div>
@@ -259,6 +269,7 @@
             <main class="w-full p-4 md:p-6">{{ $slot }}</main>
         </div>
     </div>
+    @include('partials.page-translator')
 @endauth
 {{-- Lower-right notifications (saving drafts, uploads, …). See resources/js/toasts.js. --}}
 <div x-data class="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2" aria-live="polite" aria-atomic="false">

@@ -3,6 +3,7 @@
 use App\Livewire\AccessApprovals;
 use App\Livewire\AccountSecurity;
 use App\Livewire\ApprovalDelegations;
+use App\Livewire\ApprovalRules;
 use App\Livewire\AuditLogView;
 use App\Livewire\CompanySetup;
 use App\Livewire\Dashboard;
@@ -44,9 +45,12 @@ use App\Models\HrDocument;
 use App\Services\DocumentService;
 use App\Support\BackLink;
 use App\Support\NotificationLink;
+use App\Support\Ui;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
+use Itqan\TranslationEngine\Languages;
 
 // Per-company colours as a real stylesheet, so pages carry no inline CSS.
 Route::get('/theme.css', function () {
@@ -66,6 +70,26 @@ Route::post('/logout', function () {
 
     return redirect()->route('login');
 })->name('logout')->middleware('auth');
+
+// English -> the page's language for every fixed text on the screens. The browser keeps it and swaps the text in
+// (resources/views/partials/page-translator.blade.php), so Livewire updates and every page are translated the same way.
+Route::get('/locale/dictionary', function (Request $request) {
+    $dictionary = Ui::dictionary();
+
+    return response()->json(['v' => Ui::dictionaryVersion(), 'd' => (object) $dictionary])
+        ->setEtag(md5(Ui::current().Ui::dictionaryVersion()))
+        ->header('Cache-Control', 'private, max-age=0, must-revalidate');
+})->name('locale.dictionary');
+
+// Language switcher: saved on the user, or in the session before sign-in. Only active languages are accepted.
+Route::post('/locale', function (Request $request) {
+    $code = (string) $request->input('locale');
+    abort_unless(app(Languages::class)->find($code), 422);
+    $request->session()->put('locale', $code);
+    $request->user()?->forceFill(['locale' => $code])->save();
+
+    return back();
+})->name('locale')->middleware('throttle:30,1');
 
 Route::middleware('auth')->group(function () {
     Route::livewire('/', Dashboard::class)->name('dashboard');
@@ -175,7 +199,7 @@ Route::middleware('auth')->group(function () {
     Route::livewire('/reporting-lines', ReportingLines::class)->name('reporting-lines')->middleware('can:reporting_lines.view');
     Route::livewire('/departments', DepartmentSetup::class)->name('departments')->middleware('can:org_structure.view');
     Route::livewire('/delegations', ApprovalDelegations::class)->name('delegations')->middleware('can:delegations.view');
-    Route::livewire('/approval-rules', \App\Livewire\ApprovalRules::class)->name('approval-rules')->middleware('can:approval_rules.view');
+    Route::livewire('/approval-rules', ApprovalRules::class)->name('approval-rules')->middleware('can:approval_rules.view');
     Route::livewire('/sla-policies', SlaPolicies::class)->name('sla')->middleware('can:sla.view');
     Route::livewire('/company', CompanySetup::class)->name('company')->middleware('can:company.view');
     Route::livewire('/roles', RoleManager::class)->name('roles')->middleware('can:roles.view');

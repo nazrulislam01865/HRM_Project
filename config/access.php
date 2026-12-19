@@ -73,6 +73,7 @@ return [
             'roles' => ['label' => 'Role management and permissions', 'actions' => ['view', 'create', 'update', 'delete'], 'risk' => 'high'],
             'audit' => ['label' => 'Audit log', 'actions' => ['view', 'export']],
             'sent_emails' => ['label' => 'Sent emails', 'hint' => 'Invite emails contain temporary passwords', 'actions' => ['view'], 'sensitive' => true],
+            'translations' => ['label' => 'Translations', 'hint' => 'Review and edit the Chinese wording of the screens, and the AI translator settings', 'actions' => ['update'], 'risk' => 'high'],
         ]],
     ],
 

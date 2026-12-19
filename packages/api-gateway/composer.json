@@ -1,0 +1,24 @@
+{
+    "name": "itqan/api-gateway",
+    "description": "One guarded way to call outside APIs from Laravel: time limits, retries with jitter, circuit breaker, monthly budget, call log and alerts (ITQAN API Integration Standard).",
+    "version": "1.0.0",
+    "type": "library",
+    "license": "proprietary",
+    "require": {
+        "php": "^8.3",
+        "laravel/framework": "^12.0|^13.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Itqan\\ApiGateway\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Itqan\\ApiGateway\\ApiGatewayServiceProvider"
+            ]
+        }
+    },
+    "minimum-stability": "stable"
+}

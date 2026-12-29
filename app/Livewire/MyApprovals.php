@@ -77,6 +77,11 @@ class MyApprovals extends Component
             $keys = collect($request->changes)->where('decision', 'pending')->pluck('key')->all();
             abort_if($keys === [], 409, 'This request was already decided.');
             app(ProfileChangeDecision::class)->decide($request, $decision, $keys, $comment, auth()->user());
+
+            return;
+        }
+        if ($handler = config("approvals.workflows.{$a->workflow}.handler")) {
+            app($handler)->decide($a->subject_id, $decision === 'approved', $comment, auth()->user());
         }
     }
 
@@ -85,6 +90,10 @@ class MyApprovals extends Component
         $me = auth()->user();
         $approvals = app(ApprovalRouting::class)->waitingFor($me);
         $requests = ProfileChangeRequest::withoutGlobalScopes()->whereIn('id', $approvals->where('workflow', 'profile_changes')->pluck('subject_id'))->get()->keyBy('id');
+
+        // Other workflows describe their own requests: subject id => [line label => value].
+        $cards = $approvals->groupBy('workflow')->map(fn ($group, $workflow) => ($handler = config("approvals.workflows.$workflow.handler"))
+            ? app($handler)->cards($group->pluck('subject_id')->all()) : []);
 
         // Role requests and role changes wait for a Super Admin other than the person who asked (and never for the person it is about).
         $roleRequests = $me->isSuperAdmin()
@@ -97,6 +106,7 @@ class MyApprovals extends Component
         return view('livewire.my-approvals', [
             'approvals' => $approvals,
             'requests' => $requests,
+            'cards' => $cards,
             'roleRequests' => $roleRequests,
             'roleChanges' => $roleChanges,
             'total' => $approvals->count() + $roleRequests->count() + $roleChanges->count(),

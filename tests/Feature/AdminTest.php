@@ -210,7 +210,7 @@ test('production setup command creates a company, roles and an admin who has eve
     expect($user->role->name)->toBe('Super Admin')->and($user->isSuperAdmin())->toBeTrue()
         ->and($user->can('audit.view'))->toBeTrue()->and($user->can('roles.update'))->toBeTrue()->and($user->can('sent_emails.view'))->toBeTrue();
     expect(\App\Models\Role::withoutGlobalScopes()->where('slug', 'admin')->value('rank'))->toBe(50)
-        ->and(\App\Models\Role::withoutGlobalScopes()->where('slug', 'employee')->value('permissions'))->toBe(['profile.update', 'directory.view']);
+        ->and(\App\Models\Role::withoutGlobalScopes()->where('slug', 'employee')->value('permissions'))->toBe(['profile.update', 'directory.view', 'my_leave.view', 'my_leave.create']);
 
     test()->artisan('hrm:setup', ['--name' => 'Other', '--admin-name' => 'X', '--admin-email' => 'x@y.test'])->assertFailed();
 });

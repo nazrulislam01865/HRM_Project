@@ -53,6 +53,14 @@
         .table-stack tbody th { @apply block w-full p-0 text-left; }
         .table-stack tbody th.td.stack-title { @apply pb-1; }
         .table-stack caption { @apply sr-only; }
+        /* Tables labelled by stack-tables.js: any cell class, label above the value so mixed content stays together. */
+        .table-stack[data-auto] { min-width: 0 !important; table-layout: auto; }
+        .table-stack[data-auto] tr { @apply block space-y-2 px-4 py-3; }
+        .table-stack[data-auto] tbody td { display: block; width: auto; min-width: 0; max-width: none; padding: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+        .table-stack[data-auto] tbody td[data-label]::before { content: attr(data-label); display: block; @apply text-xs font-medium uppercase tracking-wide text-slate-500; }
+        .table-stack[data-auto] tbody td:empty { display: none; }
+        .table-stack[data-auto] tbody td.stack-actions { text-align: left !important; }
+        .table-stack[data-auto] tbody td.stack-actions > * { justify-content: flex-start !important; }
     }
     .tracking-compact .td { @apply px-3 py-2 align-middle; }
     .tracking-compact .th { @apply px-3 py-2.5; }

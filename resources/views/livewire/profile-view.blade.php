@@ -9,6 +9,9 @@
         @can('directory.view')
             <a href="{{ route('employees') }}" wire:navigate class="text-sm text-[var(--brand)]">Employee Directory</a>
         @endcan
+        @if (auth()->user()->can('leave_balances.view') && \App\Support\Access::reaches(auth()->user(), $employee, 'leave_balances'))
+            <a href="{{ route('leave.balances', ['employee' => $employee->id]) }}" wire:navigate class="text-sm text-[var(--brand)]">Leave balances</a>
+        @endif
         <x-back-button :back="$back" />
     </x-page-header>
 
@@ -18,6 +21,7 @@
 
     @include('livewire.partials.profile.header', ['mode' => 'view'])
     @include('livewire.partials.profile.progress')
+    @include('livewire.partials.employee-removal')
     @include('livewire.partials.profile.tabs', ['mode' => 'view'])
 
     @if ($tab === 'personal')

@@ -19,6 +19,9 @@
         <div class="mb-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900"><strong>No portal login yet.</strong> {{ $employee->first_name }} can't fill in their profile or sign documents until you use <strong>Invite to portal</strong>. Documents for them are kept on hold until then.</div>
     @endcan
 @endif
+@if ($employee->archived_at)
+    <div class="mb-3 rounded-md border border-slate-300 bg-slate-100 px-4 py-2 text-sm text-slate-700"><strong>Archived.</strong> <span>This employee is hidden from everyday lists and cannot sign in.</span></div>
+@endif
 <section class="card mb-5">
     <div class="flex flex-wrap items-start gap-4">
         @if ($employee->photo_path)
@@ -47,6 +50,18 @@
                         <button type="button" wire:click="invite" wire:loading.attr="disabled" wire:target="invite" class="btn-primary"
                                 wire:confirm="Create a login for {{ $employee->display_name }} and email it to {{ $employee->work_email }}? Documents on hold for them are sent too.">Invite to portal</button>
                     @endif
+                @endcan
+            @endif
+            @if ($mode === 'view')
+                @can('archive', $employee)
+                    @if ($employee->archived_at)
+                        <button type="button" wire:click="restoreEmployee({{ $employee->id }})" class="btn-primary">Restore</button>
+                    @else
+                        <button type="button" wire:click="askArchive({{ $employee->id }})" class="btn">Archive</button>
+                    @endif
+                @endcan
+                @can('delete', $employee)
+                    <button type="button" wire:click="askDelete({{ $employee->id }})" class="btn text-red-700 hover:bg-red-50">Delete</button>
                 @endcan
             @endif
             @if ($canReview && ! $isOwner)

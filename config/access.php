@@ -42,9 +42,16 @@ return [
             'directory' => ['label' => 'Employee directory', 'hint' => 'Basic fields only: name, photo, title, department, work contact', 'actions' => ['view', 'export']],
             'employee_profiles' => ['label' => 'Employee profiles (full detail)', 'hint' => 'Sensitive data: NID or passport number and file', 'actions' => ['view', 'sensitive'], 'scoped' => true, 'sensitive' => true],
             'add_employee' => ['label' => 'Add employee', 'hint' => 'Create employees and invite them to the portal', 'actions' => ['create', 'invite']],
-            'work_details' => ['label' => 'Edit work details', 'actions' => ['update']],
+            'work_details' => ['label' => 'Edit work details', 'hint' => 'Update also archives and restores employees. Delete removes an employee for good.', 'actions' => ['update', 'delete']],
             'onboarding' => ['label' => 'Onboarding checklist', 'actions' => ['view']],
             'profile_changes' => ['label' => 'Profile correction requests', 'hint' => 'Also shows My approvals. Nobody approves their own request.', 'actions' => ['view', 'approve'], 'scoped' => true],
+        ]],
+        'leave' => ['label' => 'Leave', 'branches' => [
+            'my_leave' => ['label' => 'My leave', 'hint' => 'Own balances and requests', 'actions' => ['view', 'create']],
+            'leave_requests' => ['label' => 'Team leave requests and calendar', 'hint' => 'Approve: line managers for their team, HR when a request falls back to HR', 'actions' => ['view', 'approve'], 'scoped' => true],
+            'leave_balances' => ['label' => 'Leave balances and ledger', 'actions' => ['view'], 'scoped' => true],
+            'balance_adjustments' => ['label' => 'Balance adjustments', 'hint' => 'HR asks, a Super Admin approves', 'actions' => ['view', 'create', 'approve'], 'scoped' => true],
+            'leave_setup' => ['label' => 'Leave setup', 'hint' => 'Leave types, holidays, work schedules, leave plans and assignment rules. Holders are treated as HR approvers.', 'actions' => ['view', 'create', 'update', 'delete'], 'risk' => 'high'],
         ]],
         'documents' => ['label' => 'HR document library', 'branches' => [
             'templates' => ['label' => 'Document templates', 'hint' => 'Create, edit, publish, archive and duplicate templates', 'actions' => ['view', 'create', 'update']],
@@ -79,8 +86,8 @@ return [
 
     // Only a Super Admin can grant these.
     'protected' => [
-        'employee_profiles.sensitive', 'tracking.delete', 'org_structure.delete', 'grades.delete',
-        'document_setup.delete', 'document_types.delete', 'roles.create', 'roles.update', 'roles.delete',
+        'employee_profiles.sensitive', 'work_details.delete', 'tracking.delete', 'org_structure.delete', 'grades.delete',
+        'document_setup.delete', 'document_types.delete', 'leave_setup.delete', 'balance_adjustments.approve', 'roles.create', 'roles.update', 'roles.delete',
         'sent_emails.view',
     ],
 
@@ -112,13 +119,17 @@ return [
             'document_types.view', 'document_types.create', 'document_types.update',
             'reports.view', 'reports.export', 'imports.create', 'company.view',
             'users.view', 'users.update', 'roles.view', 'audit.view',
+            'my_leave.view', 'my_leave.create', 'leave_requests.view', 'leave_requests.approve',
+            'leave_balances.view', 'balance_adjustments.view', 'balance_adjustments.create',
+            'leave_setup.view', 'leave_setup.create', 'leave_setup.update',
         ]],
         // Approved design: a Line Manager sees their direct reports (reporting manager = them), is kept informed of
         // their team's profile changes and document status, but does not approve profile changes (HR does).
         'line-manager' => ['name' => 'Line Manager', 'code' => 'LINE_MGR', 'rank' => 30, 'description' => 'Sees their direct reports and is kept informed of their team.',
-            'permissions' => ['profile.update', 'directory.view', 'employee_profiles.view', 'profile_changes.view', 'tracking.view'],
-            'scopes' => ['employee_profiles' => 'team', 'profile_changes' => 'team', 'tracking' => 'team']],
-        'employee' => ['name' => 'Employee', 'code' => 'EMPLOYEE', 'rank' => 10, 'description' => 'Self-service: their own profile and HR documents.', 'permissions' => ['profile.update', 'directory.view']],
+            'permissions' => ['profile.update', 'directory.view', 'employee_profiles.view', 'profile_changes.view', 'tracking.view',
+                'my_leave.view', 'my_leave.create', 'leave_requests.view', 'leave_requests.approve', 'leave_balances.view'],
+            'scopes' => ['employee_profiles' => 'team', 'profile_changes' => 'team', 'tracking' => 'team', 'leave_requests' => 'team', 'leave_balances' => 'team']],
+        'employee' => ['name' => 'Employee', 'code' => 'EMPLOYEE', 'rank' => 10, 'description' => 'Self-service: their own profile and HR documents.', 'permissions' => ['profile.update', 'directory.view', 'my_leave.view', 'my_leave.create']],
     ],
 
     // Ready-made starting points offered when a Super Admin creates a new role.

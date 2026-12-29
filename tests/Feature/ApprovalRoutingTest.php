@@ -452,7 +452,7 @@ test('a stuck profile change is auto-rejected only when switched on and after tw
     expect($request->fresh()->status)->toBe('rejected')->and($request->fresh()->follow_up)->toBe('open');
 });
 
-/** Pritha asks, the system reads her Reporting Manager, and only that manager can decide. */
+/** An employee asks, the system reads their Reporting Manager, and only that manager can decide. */
 function pendingRequest(array $c)
 {
     return ProfileChangeRequest::withoutGlobalScopes()->create(['company_id' => $c['company']->id, 'employee_id' => $c['report']->id, 'reason' => 'x', 'status' => 'pending',

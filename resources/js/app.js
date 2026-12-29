@@ -1,5 +1,6 @@
 import './toasts';
 import './session-guard';
+import './stack-tables';
 
 /**
  * After any Livewire save/validate round trip, jump straight to the first

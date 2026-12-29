@@ -27,7 +27,8 @@ class Grade extends Model
 
     public function employees(): HasMany
     {
-        return $this->hasMany(Employee::class);
+        // Archived people still hold their place, so it cannot be deleted from under them.
+        return $this->hasMany(Employee::class)->withoutGlobalScope('archived');
     }
 
     /** Pill colour for the grade level, from the master list design. */

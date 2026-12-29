@@ -128,7 +128,8 @@ class DocumentTracking extends Component
     /** Assignments of the employees this user reaches (a Line Manager sees only their team). */
     private function docs(): Builder
     {
-        $query = EmployeeDocument::query();
+        // Archived employees' documents stay on their profile, not in day-to-day tracking.
+        $query = EmployeeDocument::query()->whereIn('employee_id', Employee::query()->select('employees.id'));
         if (auth()->user()->scopeFor('tracking') !== 'all') {
             $query->whereHas('employee', fn ($e) => \App\Support\Access::limit($e, auth()->user(), 'tracking'));
         }

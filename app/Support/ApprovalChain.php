@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\ApprovalDelegation;
 use App\Models\Employee;
 use App\Models\User;
+use App\Services\ApprovalRouting;
 
 /**
  * Who decides for an employee, in order: their line manager, whoever is covering for that manager today,
@@ -35,7 +36,7 @@ class ApprovalChain
                 }
             }
         }
-        $key = config("approvals.workflows.$workflow.keys.1");
+        $key = ApprovalRouting::hrKey($workflow);
         if ($key) {
             $hr = User::firstLine(User::withPermission($key, $employee->company_id)->where('is_active', true)->where('id', '!=', $employee->user_id))->first();
             if ($hr) {

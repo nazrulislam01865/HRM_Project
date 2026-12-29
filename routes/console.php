@@ -3,6 +3,7 @@
 use App\Models\EmployeeDocument;
 use App\Services\AccessApprovals;
 use App\Services\DocumentService;
+use App\Services\Leave\Entitlements;
 use App\Services\SlaEngine;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -17,6 +18,7 @@ Artisan::command('documents:remind', function () {
     $service = app(DocumentService::class);
     $due = EmployeeDocument::withoutGlobalScopes()->with('employee')
         ->where('status', 'sent')->whereNull('accepted_at')->where('remind_before_due', true)
+        ->whereHas('employee', fn ($q) => $q->whereNull('archived_at'))
         ->whereDate('due_at', now()->addDays(3)->toDateString())
         ->where(fn ($q) => $q->whereNull('reminded_at')->orWhere('reminded_at', '<', now()->startOfDay()))
         ->get();
@@ -43,3 +45,12 @@ Artisan::command('approvals:sla', function () {
 })->purpose('Remind and escalate approvals that are past their SLA');
 
 Schedule::command('approvals:sla')->everyFifteenMinutes();
+
+// Daily: post leave grants, monthly accruals and carry-forward (safe to run twice), and keep "On Leave" current.
+Artisan::command('leave:daily', function () {
+    $posted = app(Entitlements::class)->run();
+    app(Entitlements::class)->syncStatuses();
+    $this->info("Posted $posted leave ledger row(s).");
+})->purpose('Post leave entitlements and update who is on leave');
+
+Schedule::command('leave:daily')->dailyAt('00:30');

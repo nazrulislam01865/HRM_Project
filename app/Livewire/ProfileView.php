@@ -13,6 +13,7 @@ use Livewire\Component;
 class ProfileView extends Component
 {
     use Concerns\ProfilePage;
+    use Concerns\RemovesEmployees;
 
     public Employee $employee;
 
@@ -53,12 +54,20 @@ class ProfileView extends Component
         $this->redirectRoute('employees.show', $this->employee, navigate: true);
     }
 
+    /** Back to the profile after archive or restore; to the directory once the record is gone. */
+    protected function afterRemoval(): void
+    {
+        Employee::withArchived()->whereKey($this->employee->id)->exists()
+            ? $this->redirectRoute('employees.show', $this->employee, navigate: true)
+            : $this->redirectRoute('employees', navigate: true);
+    }
+
     public function render()
     {
         return view('livewire.profile-view', [
             'back' => BackLink::for($this->from, ['employee' => $this->employee->id]),
             'profile' => $this->employee->profile,
             'sections' => config('profile.sections'),
-        ] + $this->profilePageData($this->employee));
+        ] + $this->removalData() + $this->profilePageData($this->employee));
     }
 }

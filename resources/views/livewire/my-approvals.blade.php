@@ -38,8 +38,15 @@
                                 @endforeach
                             </ul>
                         @endif
+                        @if ($card = $cards[$a->workflow][$a->subject_id] ?? null)
+                            <dl class="mt-3 divide-y divide-slate-100 rounded-lg border border-slate-200 text-sm">
+                                @foreach ($card as $label => $value)
+                                    <div class="grid gap-1 px-3 py-2 sm:grid-cols-[12rem_minmax(0,1fr)]"><dt class="font-medium text-slate-700">{{ $label }}</dt><dd class="min-w-0 break-words text-slate-900">{{ $value }}</dd></div>
+                                @endforeach
+                            </dl>
+                        @endif
                         <div class="mt-3 flex flex-wrap items-start gap-2">
-                            <button type="button" wire:click="approve({{ $a->id }})" wire:confirm="Approve every change in this request?" wire:loading.attr="disabled" class="btn-primary">Approve</button>
+                            <button type="button" wire:click="approve({{ $a->id }})" wire:confirm="{{ $a->workflow === 'profile_changes' ? 'Approve every change in this request?' : 'Approve this request?' }}" wire:loading.attr="disabled" class="btn-primary">Approve</button>
                             <div class="min-w-[14rem] flex-1">
                                 <label for="ma-c{{ $a->id }}" class="sr-only">Reason for rejecting</label>
                                 <input id="ma-c{{ $a->id }}" type="text" wire:model="comment.a{{ $a->id }}" placeholder="Reason, if you reject" class="input">

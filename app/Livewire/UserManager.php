@@ -201,6 +201,11 @@ class UserManager extends Component
 
             return;
         }
+        if (! $user->is_active && Employee::onlyArchived()->where('user_id', $user->id)->exists()) {
+            session()->flash('error', 'This employee is archived. Restore them in the employee directory first.');
+
+            return;
+        }
         $user->forceFill(['is_active' => ! $user->is_active])->save();
         AuditLog::record($user->is_active ? 'User reactivated' : 'User deactivated', 'User', $user->email);
         session()->flash('status', $user->name.($user->is_active ? ' can sign in again.' : ' can no longer sign in.'));

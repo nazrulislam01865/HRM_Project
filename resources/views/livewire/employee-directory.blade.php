@@ -116,6 +116,7 @@
                     <option value="active">Active</option>
                     <option value="on_leave">On leave</option>
                     <option value="pre_join">Pre-join</option>
+                    @if ($seesArchived)<option value="archived">Archived</option>@endif
                 </select>
             </div>
             <div>
@@ -218,7 +219,7 @@
                     <p class="text-sm">{{ $employee->position?->name }} · {{ $employee->department?->name }}</p>
                     <div class="flex items-center gap-1 text-sm text-slate-600"><span>{{ $employee->work_phone ?: '—' }}</span>@if ($employee->work_phone)<x-copy-button :text="$employee->work_phone" label="contact number" />@endif</div>
                     <p class="truncate text-sm text-slate-600">{{ $employee->work_email }}</p>
-                    <div><span class="badge ring-1 {{ $statusTone($employee->status) }}">{{ \App\Livewire\EmployeeDirectory::statusLabel($employee->status) }}</span></div>
+                    <div>@if ($employee->archived_at)<span class="badge bg-slate-100 text-slate-600 ring-1 ring-slate-200">Archived</span>@else<span class="badge ring-1 {{ $statusTone($employee->status) }}">{{ \App\Livewire\EmployeeDirectory::statusLabel($employee->status) }}</span>@endif</div>
                     @can('view', $employee)
                         @can('view', $employee)<div class="mt-auto pt-2"><a href="{{ route('employees.show', $employee) }}" wire:navigate class="btn">View Profile</a></div>@endcan
                     @endcan
@@ -268,25 +269,34 @@
                                     @endif
                                 </td>
                                 <td class="td whitespace-nowrap">{{ $employee->work_email }}</td>
-                                <td class="td"><span class="badge ring-1 {{ $statusTone($employee->status) }}">{{ \App\Livewire\EmployeeDirectory::statusLabel($employee->status) }}</span></td>
+                                <td class="td">@if ($employee->archived_at)<span class="badge bg-slate-100 text-slate-600 ring-1 ring-slate-200">Archived</span>@else<span class="badge ring-1 {{ $statusTone($employee->status) }}">{{ \App\Livewire\EmployeeDirectory::statusLabel($employee->status) }}</span>@endif</td>
                                 <td class="td">
                                     <div class="flex items-center justify-end gap-1">
                                         @can('view', $employee)
                                             @can('view', $employee)<a href="{{ route('employees.show', $employee) }}" wire:navigate class="btn whitespace-nowrap px-2.5 py-1 text-xs">View Profile</a>@endcan
                                         @endcan
-                                        <div class="relative" x-data="{ open: false }"
+                                        {{-- The menu floats over the page: inside the scrolling table it would be cut off on short lists. --}}
+                                        <div class="relative" x-data="{ open: false, top: 0, left: 0, show() {
+                                                 this.open = true;
+                                                 this.$nextTick(() => {
+                                                     const b = this.$refs.actionsBtn.getBoundingClientRect(), m = this.$refs.actionsMenu;
+                                                     this.left = Math.max(8, b.right - m.offsetWidth);
+                                                     this.top = b.bottom + 4 + m.offsetHeight > window.innerHeight ? Math.max(8, b.top - 4 - m.offsetHeight) : b.bottom + 4;
+                                                 });
+                                             } }"
+                                             x-on:scroll.window.capture="open = false" x-on:resize.window="open = false"
                                              x-on:click.outside="open = false"
                                              x-on:keydown.escape="open = false; $refs.actionsBtn.focus()">
-                                            <button type="button" x-ref="actionsBtn" x-on:click="open = !open"
-                                                    x-on:keydown.down.prevent="open = true; $nextTick(() => $refs.actionsMenu.querySelector('[role=menuitem]')?.focus())"
-                                                    x-on:keydown.up.prevent="open = true; $nextTick(() => { let i = $refs.actionsMenu.querySelectorAll('[role=menuitem]'); i[i.length - 1]?.focus() })"
+                                            <button type="button" x-ref="actionsBtn" x-on:click="open ? open = false : show()"
+                                                    x-on:keydown.down.prevent="show(); $nextTick(() => $refs.actionsMenu.querySelector('[role=menuitem]')?.focus())"
+                                                    x-on:keydown.up.prevent="show(); $nextTick(() => { let i = $refs.actionsMenu.querySelectorAll('[role=menuitem]'); i[i.length - 1]?.focus() })"
                                                     class="btn px-2 py-1" aria-haspopup="menu" :aria-expanded="open" aria-label="Actions for {{ $employee->display_name }}">
                                                 <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
                                             </button>
-                                            <div x-show="open" x-cloak x-transition x-ref="actionsMenu" role="menu"
+                                            <div x-show="open" x-cloak x-transition x-ref="actionsMenu" role="menu" x-bind:style="{ top: top + 'px', left: left + 'px' }"
                                                  x-on:keydown.down.prevent="($event.target.closest('[role=menuitem]') ?? $event.target).nextElementSibling?.focus()"
                                                  x-on:keydown.up.prevent="($event.target.closest('[role=menuitem]') ?? $event.target).previousElementSibling?.focus()"
-                                                 class="absolute right-0 z-20 mt-1 w-44 rounded-lg border border-slate-200 bg-white py-1 text-left shadow-lg">
+                                                 class="fixed z-20 w-44 rounded-lg border border-slate-200 bg-white py-1 text-left shadow-lg">
                                                 @can('update', $employee)
                                                     <a href="{{ route('employees.edit', $employee) }}" wire:navigate tabindex="-1" class="block px-3 py-2 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" role="menuitem">Edit employee</a>
                                                 @endcan
@@ -300,6 +310,18 @@
                                                     <a href="{{ route('onboarding') }}" wire:navigate tabindex="-1" class="block px-3 py-2 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" role="menuitem">Open onboarding</a>
                                                 @endcan
                                                 <button type="button" tabindex="-1" x-on:click="copyText(@js($employee->work_email)); open = false" class="block w-full px-3 py-2 text-left hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" role="menuitem">Copy email</button>
+                                                @if ($employee->archived_at)
+                                                    @can('archive', $employee)
+                                                        <button type="button" tabindex="-1" wire:click="restoreEmployee({{ $employee->id }})" x-on:click="open = false" class="block w-full px-3 py-2 text-left hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" role="menuitem">Restore</button>
+                                                    @endcan
+                                                @else
+                                                    @can('archive', $employee)
+                                                        <button type="button" tabindex="-1" wire:click="askArchive({{ $employee->id }})" x-on:click="open = false" class="block w-full px-3 py-2 text-left hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" role="menuitem">Archive</button>
+                                                    @endcan
+                                                @endif
+                                                @can('delete', $employee)
+                                                    <button type="button" tabindex="-1" wire:click="askDelete({{ $employee->id }})" x-on:click="open = false" class="block w-full px-3 py-2 text-left text-red-700 hover:bg-red-50 focus:bg-red-50 focus:outline-none" role="menuitem">Delete</button>
+                                                @endcan
                                             </div>
                                         </div>
                                     </div>
@@ -342,4 +364,6 @@
             </nav>
         </div>
     </div>
+
+    @include('livewire.partials.employee-removal')
 </div>

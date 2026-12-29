@@ -17,7 +17,7 @@ use Illuminate\Support\Str;
 
 /**
  * Finds the approver of a request from the requester's own record, not from a fixed person:
- * Pritha asks, the system reads Pritha's Reporting Manager, and Nazrul receives it.
+ * an employee asks, the system reads their Reporting Manager, and that manager receives it.
  *
  * Rules: nobody approves their own request; if the chosen type finds nobody the fallback type is used, then a Super Admin;
  * a delegate covers an absent approver; when the Reporting Manager changes, waiting requests follow the new manager
@@ -30,7 +30,15 @@ class ApprovalRouting
     public function rule(int $companyId, string $workflow): ApprovalRule
     {
         return ApprovalRule::withoutGlobalScopes()->where('company_id', $companyId)->where('workflow', $workflow)->first()
-            ?? new ApprovalRule(['company_id' => $companyId, 'workflow' => $workflow, 'approver_type' => self::DEFAULT_TYPE, 'reassign_pending' => true]);
+            ?? new ApprovalRule(['company_id' => $companyId, 'workflow' => $workflow, 'reassign_pending' => true,
+                'approver_type' => config("approvals.workflows.$workflow.default_type", self::DEFAULT_TYPE),
+                'fallback_type' => config("approvals.workflows.$workflow.default_fallback")]);
+    }
+
+    /** The permission that makes someone an HR approver of this workflow. */
+    public static function hrKey(string $workflow): ?string
+    {
+        return config("approvals.workflows.$workflow.hr_key") ?? config("approvals.workflows.$workflow.keys.1");
     }
 
     /**
@@ -43,7 +51,10 @@ class ApprovalRouting
         $rule = $this->rule($employee->company_id, $workflow);
         // An HR admin's own profile is decided by a Super Admin only: HR does not approve HR.
         $requester = $employee->user_id ? User::find($employee->user_id) : null;
-        if ($workflow === 'profile_changes' && ProfileChangeRequest::needsSuperAdmin($requester)) {
+        $superKey = config("approvals.workflows.$workflow.super_admin_for");
+        if (config("approvals.workflows.$workflow.super_admin_only")
+            || ($workflow === 'profile_changes' && ProfileChangeRequest::needsSuperAdmin($requester))
+            || ($superKey && $requester && ! $requester->isSuperAdmin() && $requester->hasPermission($superKey))) {
             $super = User::superAdmins($employee->company_id)->first(fn (User $u) => $this->eligible($u, $employee));
 
             return $super ? ['approver' => $super, 'pool' => null, 'role_id' => null, 'resolved_as' => 'super_admin', 'used_fallback' => false] : null;
@@ -92,7 +103,7 @@ class ApprovalRouting
 
                 return $has ? ['approver' => null, 'pool' => 'role', 'role_id' => $roleId] : null;
             case 'hr_representative':
-                $key = config("approvals.workflows.$workflow.keys.1");
+                $key = self::hrKey($workflow);
                 $has = $key && User::withPermission($key, $employee->company_id)->contains(fn (User $u) => $this->eligible($u, $employee));
 
                 return $has ? ['approver' => null, 'pool' => 'hr', 'role_id' => null] : null;
@@ -139,7 +150,7 @@ class ApprovalRouting
         $this->log($employee->company_id, 'Approval assigned', $workflow, $employee, ['approver' => $this->label($assignment), 'type' => $this->typeLabel($assignment->resolved_as)]
             + ($assignment->used_fallback ? ['fallback used' => 'yes'] : []));
         // A pool of HR approvers is told by the module itself (it already notifies its reviewers).
-        if ($assignment->pool !== 'hr') {
+        if ($assignment->pool !== 'hr' || $workflow !== 'profile_changes') {
             $this->notifyAll($this->deciders($assignment), 'Approval waiting: '.config("approvals.workflows.$workflow.label"),
                 $employee->display_name.' sent a request for your decision.', url('/approvals'), $assignment->id);
         }
@@ -148,7 +159,7 @@ class ApprovalRouting
     }
 
     /** The Reporting Manager changed: send the employee's waiting requests to whoever the rule now finds. */
-    public function reassignPending(Employee $employee): int
+    public function reassignPending(Employee $employee, string $because = 'reporting manager changed'): int
     {
         $moved = 0;
         $waiting = ApprovalAssignment::withoutGlobalScopes()->where('employee_id', $employee->id)->where('status', 'pending')->get();
@@ -164,7 +175,7 @@ class ApprovalRouting
             $history = [...($assignment->history ?? []), ['from' => $before, 'at' => now()->toDateTimeString(), 'by' => auth()->user()?->name ?? 'System']];
             $assignment->update(['approver_id' => $route['approver']?->id, 'pool' => $route['pool'], 'role_id' => $route['role_id'],
                 'resolved_as' => $route['resolved_as'], 'used_fallback' => $route['used_fallback'], 'history' => $history]);
-            $this->log($employee->company_id, 'Approval reassigned', $assignment->workflow, $employee, ['from' => $before, 'to' => $this->label($assignment), 'because' => 'reporting manager changed']);
+            $this->log($employee->company_id, 'Approval reassigned', $assignment->workflow, $employee, ['from' => $before, 'to' => $this->label($assignment), 'because' => $because]);
             $this->notifyAll($this->deciders($assignment), 'Approval reassigned to you',
                 $employee->display_name.'\'s waiting request now comes to you.', url('/approvals'), $assignment->id);
             $moved++;
@@ -181,7 +192,7 @@ class ApprovalRouting
             $a->approver_id !== null => User::whereKey($a->approver_id)->get(),
             $a->pool === 'role' => $this->roleHolders((int) $a->role_id, $a->company_id),
             // HR approvers whose data scope reaches this employee.
-            $a->pool === 'hr' => User::firstLine(User::withPermission(config("approvals.workflows.{$a->workflow}.keys.1"), $a->company_id)
+            $a->pool === 'hr' => User::firstLine(User::withPermission(self::hrKey($a->workflow), $a->company_id)
                 ->filter(fn (User $u) => ! $employee || Access::reaches($u, $employee, $a->workflow))),
             default => collect(),
         };

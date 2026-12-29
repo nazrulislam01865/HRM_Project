@@ -53,7 +53,7 @@ class Dashboard extends Component
             'decides' => $user->can('profile_changes.approve'),
             'awaitingReview' => $user->can('profile_changes.view') ? ProfileChangeReview::reviewable($user)->where('status', 'pending')->count() : null,
             'teamDocs' => $user->can('tracking.view') && $user->scopeFor('tracking') !== 'all',
-            'unsigned' => $user->can('tracking.view') ? EmployeeDocument::sent()->whereNull('accepted_at')
+            'unsigned' => $user->can('tracking.view') ? EmployeeDocument::sent()->whereNull('accepted_at')->whereIn('employee_id', Employee::query()->select('employees.id'))
                 ->when($user->scopeFor('tracking') !== 'all', fn ($q) => $q->whereHas('employee', fn ($e) => Access::limit($e, $user, 'tracking')))
                 ->count() : null,
         ]);

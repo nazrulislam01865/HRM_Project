@@ -196,7 +196,7 @@
                 @forelse ($templates as $template)
                     @php($ticked = in_array((string) $template->id, array_map('strval', $documentIds), true))
                     @php($reviewed = $ticked && ($docReview[$template->id]['reviewed'] ?? false))
-                    <div wire:key="doc-{{ $template->id }}" @class(['flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg border px-3 py-2 text-sm transition', 'border-[var(--brand)] bg-blue-50/50' => $ticked, 'border-slate-200 hover:bg-slate-50' => ! $ticked])>
+                    <div wire:key="doc-{{ $template->id }}" @class(['flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg border px-3 py-2 text-sm transition', 'border-[var(--brand)] bg-blue-50/50' => $ticked, 'border-slate-200 hover:bg-slate-50' => ! $ticked])>
                         <label class="flex min-w-[12rem] flex-1 cursor-pointer items-center gap-2">
                             <input type="checkbox" wire:model.live="documentIds" value="{{ $template->id }}" class="h-4 w-4 shrink-0 rounded border-slate-300">
                             <span class="min-w-0 flex-1 truncate" title="{{ $template->title }}">{{ $template->title }}</span>

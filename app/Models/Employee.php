@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Models\Concerns\BelongsToCompany;
 use App\Services\ApprovalRouting;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -31,7 +32,7 @@ class Employee extends Model
         return self::CITIES[$country] ?? [];
     }
 
-    public const EMPLOYMENT_TYPES = ['Probation', 'Permanent', 'Intern'];
+    public const EMPLOYMENT_TYPES = ['Probation', 'Permanent', 'Contract', 'Intern'];
 
     public const ARRANGEMENTS = ['Office', 'Hybrid', 'Remote'];
 
@@ -43,11 +44,15 @@ class Employee extends Model
 
     protected function casts(): array
     {
-        return ['join_date' => 'date', 'reporting_effective_date' => 'date'];
+        return ['join_date' => 'date', 'reporting_effective_date' => 'date', 'archived_at' => 'datetime', 'archived_login' => 'boolean'];
     }
 
     protected static function booted(): void
     {
+        // Archived people are left out of every list, picker and count. Relations from their own records
+        // (a document's employee, a manager) still find them, and so does withArchived().
+        static::addGlobalScope('archived', fn (Builder $q) => $q->whereNull($q->getModel()->getTable().'.archived_at'));
+
         // Keep first/last name filled for records created with only a display name.
         static::saving(function (self $e) {
             if ($e->first_name === null && $e->display_name) {
@@ -56,6 +61,24 @@ class Employee extends Model
                 $e->last_name = $parts[1] ?? '';
             }
         });
+    }
+
+    /** Everyone in the company, archived people included. */
+    public static function withArchived(): Builder
+    {
+        return static::query()->withoutGlobalScope('archived');
+    }
+
+    /** Only archived people. */
+    public static function onlyArchived(): Builder
+    {
+        return static::withArchived()->whereNotNull('employees.archived_at');
+    }
+
+    /** An archived employee's page still opens, so they can be looked up and restored. */
+    public function resolveRouteBindingQuery($query, $value, $field = null)
+    {
+        return parent::resolveRouteBindingQuery($query, $value, $field)->withoutGlobalScope('archived');
     }
 
     public function company(): BelongsTo
@@ -80,12 +103,12 @@ class Employee extends Model
 
     public function secondaryManager(): BelongsTo
     {
-        return $this->belongsTo(Employee::class, 'secondary_manager_id');
+        return $this->belongsTo(Employee::class, 'secondary_manager_id')->withoutGlobalScope('archived');
     }
 
     public function manager(): BelongsTo
     {
-        return $this->belongsTo(Employee::class, 'reporting_manager_id');
+        return $this->belongsTo(Employee::class, 'reporting_manager_id')->withoutGlobalScope('archived');
     }
 
     public function user(): BelongsTo
@@ -123,7 +146,7 @@ class Employee extends Model
     }
 
     /**
-     * Who will review this person's profile changes, in words for the page ("HR", "Nazrul Islam (your reporting manager)").
+     * Who will review this person's profile changes, in words for the page ("HR", "Li Wei (your reporting manager)").
      * It follows the approver rule, so the screen never says "HR" when the request goes somewhere else.
      * Nobody approves their own request, so a Super Admin's profile goes to an Admin, or to another Super Admin.
      */

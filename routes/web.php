@@ -21,6 +21,7 @@ use App\Livewire\EmployeeDirectory;
 use App\Livewire\EmployeeForm;
 use App\Livewire\Grades;
 use App\Livewire\Imports;
+use App\Livewire\Leave;
 use App\Livewire\Login;
 use App\Livewire\MasterData;
 use App\Livewire\MyApprovals;
@@ -42,7 +43,9 @@ use App\Models\Employee;
 use App\Models\EmployeeDocument;
 use App\Models\EmployeeProfile;
 use App\Models\HrDocument;
+use App\Models\LeaveRequest;
 use App\Services\DocumentService;
+use App\Services\Leave\LeaveRequests;
 use App\Support\BackLink;
 use App\Support\NotificationLink;
 use App\Support\Ui;
@@ -116,6 +119,26 @@ Route::middleware('auth')->group(function () {
         return redirect(BackLink::tag($url, 'notifications'));
     })->name('notifications.open');
     Route::livewire('/account', AccountSecurity::class)->name('account');
+    Route::prefix('leave')->name('leave.')->group(function () {
+        Route::livewire('/', Leave\MyLeave::class)->name('mine')->middleware('can:my_leave.view');
+        Route::livewire('/requests', Leave\TeamRequests::class)->name('requests')->middleware('can:leave_requests.view');
+        Route::livewire('/calendar', Leave\Calendar::class)->name('calendar')->middleware('can:leave_requests.view');
+        Route::livewire('/balances', Leave\Balances::class)->name('balances')->middleware('can:leave_balances.view');
+        Route::livewire('/adjustments', Leave\Adjustments::class)->name('adjustments')->middleware('can:balance_adjustments.view');
+        Route::livewire('/types', Leave\Types::class)->name('types')->middleware('can:leave_setup.view');
+        Route::livewire('/holidays', Leave\Holidays::class)->name('holidays')->middleware('can:leave_setup.view');
+        Route::livewire('/schedules', Leave\Schedules::class)->name('schedules')->middleware('can:leave_setup.view');
+        Route::livewire('/plans', Leave\Plans::class)->name('plans')->middleware('can:leave_setup.view');
+        Route::livewire('/plan-rules', Leave\PlanRules::class)->name('plan-rules')->middleware('can:leave_setup.view');
+        Route::livewire('/assignment', Leave\AssignmentRules::class)->name('assignment')->middleware('can:leave_setup.view');
+        Route::get('/requests/{leaveRequest}/file', function (LeaveRequest $leaveRequest) {
+            // Evidence may be medical: only the employee, the assigned approver and HR may open it.
+            abort_unless(app(LeaveRequests::class)->maySeeEvidence(auth()->user(), $leaveRequest), 403);
+            abort_unless($leaveRequest->attachment_path && Storage::disk('local')->exists($leaveRequest->attachment_path), 404);
+
+            return Storage::disk('local')->download($leaveRequest->attachment_path, $leaveRequest->attachment_name);
+        })->name('file')->whereNumber('leaveRequest');
+    });
     Route::livewire('/my-profile', MyProfile::class)->name('my-profile');
     Route::livewire('/my-documents/{employeeDocument}', DocumentReview::class)->name('my-documents.review')->whereNumber('employeeDocument');
     Route::get('/employee-documents/{employeeDocument}/signature', function (EmployeeDocument $employeeDocument) {

@@ -11,6 +11,6 @@
             <h1 class="text-2xl font-bold text-slate-900">{{ $title }}</h1>
             @if ($subtitle)<p class="mt-1 text-sm text-slate-600">{{ $subtitle }}</p>@endif
         </div>
-        <div class="flex gap-2">{{ $slot }}</div>
+        <div class="flex flex-wrap gap-2">{{ $slot }}</div>
     </div>
 </div>

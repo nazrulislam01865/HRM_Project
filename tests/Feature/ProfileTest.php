@@ -291,7 +291,7 @@ test('each profile section shows its own progress, so a half-filled section is n
     $user = makeUser($company, ['profile.self']);
     $employee = employeeFor($user, $company);
     $profile = $employee->profileRecord();
-    $profile->update(['data' => ['full_legal_name' => 'Pritha Saha', 'personal_email' => 'p@x.com'], 'education' => [['institution' => 'DU', 'degree' => 'BSc']]]);
+    $profile->update(['data' => ['full_legal_name' => 'Mira Sen', 'personal_email' => 'p@x.com'], 'education' => [['institution' => 'DU', 'degree' => 'BSc']]]);
 
     $sections = $employee->fresh()->sectionProgress();
     expect($sections['personal']['percent'])->toBeGreaterThan(0)->toBeLessThan(100)

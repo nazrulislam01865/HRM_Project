@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\AuditLog;
 use App\Models\Company;
 use App\Models\Employee;
+use App\Models\Holiday;
 use App\Models\SlaEvent;
 use App\Models\SlaPolicy;
 use App\Models\User;
@@ -35,9 +36,17 @@ class SlaEngine
                 if (! $def) {
                     continue;
                 }
-                $items = $def['model']::withoutGlobalScopes()->where('company_id', $company->id)->where($def['pending'])->get();
+                $query = $def['model']::withoutGlobalScopes()->where('company_id', $company->id);
+                foreach ($def['pending'] as $column => $value) {
+                    $query->whereIn($column, (array) $value);
+                }
+                $items = $query->get();
+                // Published holidays of the leave calendar are left out of the clock as well.
+                $holidays = [...(array) $settings['holidays'], ...Holiday::withoutGlobalScopes()->where('company_id', $company->id)
+                    ->where('is_published', true)->whereNull('country')->get()->map(fn ($h) => $h->date->toDateString())->all()];
                 foreach ($items as $item) {
-                    $hours = $this->waitedHours($item->created_at, $now, (bool) $settings['skip_weekends'], (array) $settings['holidays']);
+                    $since = $item->{$def['since'] ?? 'created_at'} ?? $item->created_at;
+                    $hours = $this->waitedHours($since, $now, (bool) $settings['skip_weekends'], $holidays);
                     $employee = $def['employee_column'] ? Employee::withoutGlobalScopes()->find($item->{$def['employee_column']}) : null;
                     $warnAt = $policy->threshold_hours - (int) $settings['warn_before_hours'];
                     $remindAt = $policy->reminder_hours ?? max($warnAt, 1);
@@ -49,7 +58,7 @@ class SlaEngine
                         $reminders++;
                     }
                     if ($hours >= $policy->threshold_hours && $this->once($policy, $item->id, 'escalated')) {
-                        $target = $employee ? ApprovalChain::escalationTarget($employee, $policy->workflow, $policy->escalate_to) : User::superAdmins($company->id)->first();
+                        $target = $employee && ! ($def['super_admin_only'] ?? false) ? ApprovalChain::escalationTarget($employee, $policy->workflow, $policy->escalate_to) : User::superAdmins($company->id)->first();
                         if ($target) {
                             $this->notify($target, 'Escalated: '.$def['label'], 'Waiting '.$hours.' hours, past the '.$policy->threshold_hours.'-hour limit ('.$policy->step.'). It was sent to you as '.config('approvals.escalate_to')[$policy->escalate_to].'.', url($def['url']));
                         }

@@ -22,7 +22,8 @@ class Position extends Model
 
     public function employees(): \Illuminate\Database\Eloquent\Relations\HasMany
     {
-        return $this->hasMany(Employee::class);
+        // Archived people still hold their place, so it cannot be deleted from under them.
+        return $this->hasMany(Employee::class)->withoutGlobalScope('archived');
     }
 
     public function department(): BelongsTo

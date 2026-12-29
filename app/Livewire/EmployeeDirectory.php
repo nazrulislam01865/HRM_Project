@@ -14,6 +14,7 @@ use Livewire\WithPagination;
 
 class EmployeeDirectory extends Component
 {
+    use Concerns\RemovesEmployees;
     use WithPagination;
 
     /** Quick filter chips under the filters: key => label. */
@@ -87,10 +88,18 @@ class EmployeeDirectory extends Component
         return (int) Employee::where('user_id', auth()->id())->value('id');
     }
 
+    public static function seesArchived(): bool
+    {
+        return auth()->user()->can('work_details.update') || auth()->user()->can('work_details.delete');
+    }
+
     /** The filtered list, without the chip, so each chip can show its own count. */
     private function filtered(): Builder
     {
-        return Employee::query()
+        // "Archived" in the status filter swaps the list for the archived people, for those who may restore them.
+        $archived = $this->status === 'archived' && self::seesArchived();
+
+        return ($archived ? Employee::onlyArchived() : Employee::query())
             ->when(in_array($this->circle, ['team', 'department'], true), fn ($q) => $q->whereIn('employees.id', Access::circle(auth()->user(), $this->circle)->select('employees.id')))
             ->when($this->search, function ($q) {
                 $term = '%'.str_replace(['%', '_'], ['\%', '\_'], $this->search).'%';
@@ -102,7 +111,7 @@ class EmployeeDirectory extends Component
             })
             ->when($this->country, fn ($q) => $q->where('work_country', $this->country))
             ->when($this->departmentId, fn ($q) => $q->where('department_id', $this->departmentId))
-            ->when($this->status, fn ($q) => $q->where('status', $this->status))
+            ->when($this->status && ! $archived, fn ($q) => $q->where('status', $this->status))
             ->when($this->office, fn ($q) => $q->where('office_city', $this->office))
             ->when(isset(self::ARRANGEMENTS[$this->arrangement]), fn ($q) => $q->where('work_arrangement', $this->arrangement));
     }
@@ -199,6 +208,7 @@ class EmployeeDirectory extends Component
             'leads' => Access::leads($user),
             'groups' => $groups,
             'heads' => $heads,
-        ]);
+            'seesArchived' => self::seesArchived(),
+        ] + $this->removalData());
     }
 }

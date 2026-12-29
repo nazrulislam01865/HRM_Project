@@ -8,7 +8,7 @@
         @else
             <span class="flex h-16 w-16 items-center justify-center rounded-full bg-brand text-2xl font-bold text-white">{{ strtoupper(substr(auth()->user()->name, 0, 1)) }}</span>
         @endif
-        <div class="min-w-0 flex-1">
+        <div class="min-w-52 flex-1">
             <p class="text-lg font-semibold">{{ auth()->user()->name }}</p>
             <p class="text-sm text-slate-600">
                 <span class="badge bg-blue-100 text-blue-700">{{ auth()->user()->role?->name ?? 'No role' }}</span>

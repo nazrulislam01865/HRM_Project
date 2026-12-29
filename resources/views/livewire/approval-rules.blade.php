@@ -54,14 +54,14 @@
         <aside class="card p-5 text-sm text-slate-700">
             <h2 class="mb-2 font-semibold text-slate-900">How it works</h2>
             <ul class="list-disc space-y-1.5 pl-5">
-                <li>The approver is found from the requester's own profile. <strong>Reporting Manager</strong> means Pritha's request goes to whoever Pritha reports to.</li>
+                <li>The approver is found from the requester's own profile. <strong>Reporting Manager</strong> means the request goes to whoever the requester reports to.</li>
                 <li>Nobody approves their own request. If the approver would be the requester, the fallback is used.</li>
                 <li>Only the person it is assigned to (or whoever covers for them) can decide it.</li>
                 <li>Assignments, reassignments and decisions are written to the audit log.</li>
             </ul>
             <h2 class="mb-2 mt-5 font-semibold text-slate-900">Current rules</h2>
             @foreach (config('approvals.workflows') as $key => $def)
-                <p class="py-1"><span class="font-medium">{{ $def['label'] }}:</span> {{ $types[$rules[$key]->approver_type ?? 'hr_representative'] }}</p>
+                <p class="py-1"><span class="font-medium">{{ $def['label'] }}:</span> {{ ($def['super_admin_only'] ?? false) ? 'Super Admin (fixed)' : $types[$rules[$key]->approver_type ?? $def['default_type'] ?? 'hr_representative'] }}</p>
             @endforeach
         </aside>
     </div>

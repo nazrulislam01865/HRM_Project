@@ -1525,5 +1525,22 @@
  "You cannot change your own account here.": "您不能在此更改自己的账户。",
  "You cannot request a role for yourself.": "您不能为自己申请角色。",
  "Your latest CV.": "您最新的简历。",
- "Your question was sent to HR. You will be notified when they reply.": "您的问题已发送给人事部门。他们回复时会通知您。"
+ "Your question was sent to HR. You will be notified when they reply.": "您的问题已发送给人事部门。他们回复时会通知您。",
+ "Archive": "归档",
+ "Restore": "恢复",
+ "Archived.": "已归档。",
+ "Delete permanently": "永久删除",
+ "This employee is hidden from everyday lists and cannot sign in.": "该员工不会显示在日常列表中，也无法登录。",
+ "This cannot be undone. To keep the record, archive the employee instead.": "此操作无法撤销。如需保留记录，请改为归档该员工。",
+ "Their profile, documents, signatures, leave records, uploaded files and login are removed for good. The audit log keeps its history.": "其档案、文件、签名、休假记录、上传的文件和登录账号将被永久删除。审计日志会保留历史记录。",
+ "They leave the directory and every picker, and can no longer sign in. Nothing is deleted, and you can restore them at any time.": "该员工将不再出现在通讯录和各选择列表中，也无法再登录。不会删除任何内容，您可以随时恢复。",
+ "employee(s) report to this person. Give them a new manager in Reporting line setup.": "名员工向此人汇报。请在汇报关系设置中为他们指定新的经理。",
+ "Type the employee ID to confirm:": "输入员工编号以确认：",
+ "Type the employee ID exactly as shown.": "请按显示内容准确输入员工编号。",
+ "Update also archives and restores employees. Delete removes an employee for good.": "“更新”还可归档和恢复员工。“删除”会永久移除员工。",
+ "This employee is archived. Restore them in the employee directory first.": "该员工已归档。请先在员工通讯录中恢复。",
+ "Employee archived": "员工已归档",
+ "Employee restored": "员工已恢复",
+ "Employee deleted": "员工已删除",
+ "means the request goes to whoever the requester reports to.": "表示申请会发送给申请人的汇报对象。"
 }

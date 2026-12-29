@@ -24,7 +24,7 @@ class EmployeeAssignment extends Model
 
     public function employee(): BelongsTo
     {
-        return $this->belongsTo(Employee::class);
+        return $this->belongsTo(Employee::class)->withoutGlobalScope('archived');
     }
 
     public function author(): BelongsTo

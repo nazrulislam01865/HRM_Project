@@ -48,7 +48,7 @@ class Imports extends Component
 
         $departments = Department::where('is_active', true)->get()->keyBy(fn ($d) => mb_strtolower($d->name));
         $positions = Position::where('is_active', true)->get();
-        $existing = Employee::pluck('work_email')->map(fn ($e) => strtolower($e))->flip();
+        $existing = Employee::withArchived()->pluck('work_email')->map(fn ($e) => strtolower($e))->flip();
         $seen = [];
         $rows = [];
 

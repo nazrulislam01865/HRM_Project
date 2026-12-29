@@ -21,6 +21,19 @@ use Illuminate\Support\Str;
 
 return [
     'nav' => [
+        'leave' => ['Leave', 'Side menu item'],
+        'my_leave' => ['My leave', 'Side menu item'],
+        'team_leave_requests' => ['Team leave requests', 'Side menu item'],
+        'team_leave_calendar' => ['Team leave calendar', 'Side menu item'],
+        'leave_balances' => ['Leave balances', 'Side menu item'],
+        'balance_adjustments' => ['Balance adjustments', 'Side menu item'],
+        'setup' => ['Setup', 'Side menu item'],
+        'leave_types' => ['Leave types', 'Side menu item'],
+        'holiday_calendar' => ['Holiday calendar', 'Side menu item'],
+        'work_schedules' => ['Work schedules', 'Side menu item'],
+        'leave_plans' => ['Leave plans', 'Side menu item'],
+        'plan_rules' => ['Plan rules', 'Side menu item'],
+        'assignment_rules' => ['Assignment rules', 'Side menu item'],
         'workspace' => ['Workspace', 'Side menu item'],
         'onboarding_profile' => ['Onboarding & Profile', 'Side menu item'],
         'master_data_setup' => ['Master Data Setup', 'Side menu item'],

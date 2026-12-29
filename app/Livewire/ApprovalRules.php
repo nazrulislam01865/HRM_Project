@@ -6,6 +6,7 @@ use App\Models\ApprovalRule;
 use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Models\Role;
+use App\Services\ApprovalRouting;
 use App\Support\RequiresPermission;
 use Illuminate\Validation\Rule;
 use Livewire\Component;
@@ -41,14 +42,14 @@ class ApprovalRules extends Component
 
     private function load(): void
     {
-        $rule = ApprovalRule::where('workflow', $this->workflow)->first();
-        $this->type = $rule?->approver_type ?? 'hr_representative';
-        $this->employeeId = $rule?->approver_employee_id;
-        $this->roleId = $rule?->approver_role_id;
-        $this->fallbackType = $rule?->fallback_type ?? '';
-        $this->fallbackEmployeeId = $rule?->fallback_employee_id;
-        $this->fallbackRoleId = $rule?->fallback_role_id;
-        $this->reassign = $rule?->reassign_pending ?? true;
+        $rule = app(ApprovalRouting::class)->rule(auth()->user()->company_id, $this->workflow);
+        $this->type = $rule->approver_type;
+        $this->employeeId = $rule->approver_employee_id;
+        $this->roleId = $rule->approver_role_id;
+        $this->fallbackType = $rule->fallback_type ?? '';
+        $this->fallbackEmployeeId = $rule->fallback_employee_id;
+        $this->fallbackRoleId = $rule->fallback_role_id;
+        $this->reassign = $rule->reassign_pending ?? true;
         $this->resetValidation();
     }
 

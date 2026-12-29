@@ -219,7 +219,7 @@ class EmployeeForm extends Component
             'required', 'email', 'max:190',
             function ($attribute, $value, $fail) use ($companyId) {
                 $email = strtolower(trim((string) $value));
-                $existing = Employee::where('company_id', $companyId)->whereRaw('lower(work_email) = ?', [$email])->when($this->editingId, fn ($q) => $q->whereKeyNot($this->editingId))->first();
+                $existing = Employee::withArchived()->where('company_id', $companyId)->whereRaw('lower(work_email) = ?', [$email])->when($this->editingId, fn ($q) => $q->whereKeyNot($this->editingId))->first();
                 if ($existing) {
                     $fail("This work email already belongs to {$existing->display_name} ({$existing->employee_code}). Each employee needs their own work email.");
 

@@ -64,6 +64,19 @@
                     ['Tracking', 'documents.tracking', [], 'tracking.view'],
                 ]],
             ]],
+            ['label' => 'Leave', 'icon' => 'home', 'items' => [
+                ['My leave', 'leave.mine', 'my_leave.view'],
+                ['Team leave requests', 'leave.requests', 'leave_requests.view'],
+                ['Team leave calendar', 'leave.calendar', 'leave_requests.view'],
+                ['Leave balances', 'leave.balances', 'leave_balances.view'],
+                ['Balance adjustments', 'leave.adjustments', 'balance_adjustments.view'],
+                ['Leave types', 'leave.types', 'leave_setup.view', 'Setup'],
+                ['Holiday calendar', 'leave.holidays', 'leave_setup.view', 'Setup'],
+                ['Work schedules', 'leave.schedules', 'leave_setup.view', 'Setup'],
+                ['Leave plans', 'leave.plans', 'leave_setup.view', 'Setup'],
+                ['Plan rules', 'leave.plan-rules', 'leave_setup.view', 'Setup'],
+                ['Assignment rules', 'leave.assignment', 'leave_setup.view', 'Setup'],
+            ]],
             ['label' => 'Master Data Setup', 'icon' => 'data', 'items' => [
                 ['Departments & positions', 'master-data', 'org_structure.view'],
                 ['Department heads (HOD)', 'departments', 'org_structure.view'],
@@ -96,8 +109,8 @@
     @endphp
     <div x-data="{ collapsed: {{ $navCollapsed ? 'true' : 'false' }}, menu: false, drawer: false }" x-init="$watch('collapsed', v => document.cookie = 'nav_collapsed=' + (v ? 1 : 0) + ';path=/;max-age=31536000;samesite=lax')" class="flex min-h-screen">
         <div x-show="drawer" x-cloak @click="drawer = false" class="fixed inset-0 z-30 bg-black/40 md:hidden"></div>
-        <aside :class="drawer ? 'translate-x-0' : '-translate-x-full md:translate-x-0'" :data-collapsed="collapsed" @if ($navCollapsed) data-collapsed="true" @endif
-               class="nav-aside fixed inset-y-0 left-0 z-40 flex h-screen w-72 shrink-0 flex-col bg-brand-dark text-slate-300 shadow-xl transition-transform md:sticky md:top-0 md:transition-all">
+        <aside :class="drawer && 'max-md:translate-x-0!'" :data-collapsed="collapsed" @if ($navCollapsed) data-collapsed="true" @endif
+               class="nav-aside max-md:-translate-x-full fixed inset-y-0 left-0 z-40 flex h-screen w-72 shrink-0 flex-col bg-brand-dark text-slate-300 shadow-xl transition-transform md:sticky md:top-0 md:transition-all">
             <div class="nav-brand flex items-center justify-between gap-2 px-4 py-4">
                 <a href="{{ route('dashboard') }}" class="nav-brand-link flex min-w-0 items-center gap-3 text-white">
                     @if ($company?->logo_path)
@@ -239,7 +252,7 @@
                         <form method="POST" action="{{ route('locale') }}" class="flex items-center rounded-lg bg-slate-100 p-0.5 text-xs font-semibold" aria-label="{{ \App\Support\Ui::t('header', 'Language') }}">@csrf
                             @foreach ($langs as $lang)
                                 <button name="locale" value="{{ $lang['code'] }}" title="{{ $lang['name'] }}" lang="{{ $lang['code'] }}" @if ($lang['code'] === $here) aria-current="true" @endif
-                                        class="rounded-md px-2 py-1 transition {{ $lang['code'] === $here ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-900' }}">{{ $lang['code'] === 'en' ? 'EN' : $lang['short'] }}</button>
+                                        class="whitespace-nowrap rounded-md px-2 py-1 transition {{ $lang['code'] === $here ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-900' }}">{{ $lang['code'] === 'en' ? 'EN' : $lang['short'] }}</button>
                             @endforeach
                         </form>
                     @endif

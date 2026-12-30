@@ -71,7 +71,7 @@
                     <button type="button" x-on:click="closeCrop()" class="btn" :disabled="uploading">Cancel</button>
                     <button type="button" x-on:click="confirm()" class="btn-primary" :disabled="uploading">
                         <span x-show="!uploading">Use this photo</span>
-                        <span x-show="uploading" x-cloak>Uploading…</span>
+                        <span x-show="uploading" x-cloak>Uploading… <span x-text="progress + '%'"></span></span>
                     </button>
                 </div>
             </div>

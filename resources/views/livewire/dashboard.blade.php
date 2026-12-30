@@ -44,7 +44,7 @@
     @endif
 
     @if ($me)
-        <div class="grid gap-4 lg:grid-cols-2">
+        <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <section class="card">
                 <h2 class="mb-3 font-semibold">My tasks</h2>
                 @if (count($tasks) === 0)

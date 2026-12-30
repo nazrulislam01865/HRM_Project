@@ -7,14 +7,39 @@ use App\Models\EmployeeProfile;
 use App\Models\ProfileChangeRequest;
 use App\Models\User;
 use Illuminate\Notifications\DatabaseNotification;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 /** Applies a decision (approve or reject) to chosen items of a profile change request. Used by reviewers and by the SLA auto-reject. */
 class ProfileChangeDecision
 {
     /** @param  array<int, string>  $keys  the change keys being decided */
-    public function decide(ProfileChangeRequest $request, string $decision, array $keys, string $comment, ?User $by, bool $automatic = false): void
+    public function decide(ProfileChangeRequest $request, string $decision, array $keys, string $comment, ?User $by, bool $automatic = false, bool $final = false): void
     {
+        DB::transaction(function () use ($request, $decision, $keys, $comment, $by, $automatic, $final) {
+            // One decision at a time, so two approvers cannot decide the same step.
+            $request->setRawAttributes(ProfileChangeRequest::withoutGlobalScopes()->lockForUpdate()->findOrFail($request->id)->getAttributes(), true);
+            $this->apply($request, $decision, $keys, $comment, $by, $automatic, $final);
+        });
+    }
+
+    private function apply(ProfileChangeRequest $request, string $decision, array $keys, string $comment, ?User $by, bool $automatic, bool $final): void
+    {
+        $routing = app(ApprovalRouting::class);
+        if ($by) {
+            $routing->authorize('profile_changes', $request->id, $by, $final);
+        }
+        $waiting = $routing->current('profile_changes', $request->id);
+        // Another step follows: nothing is applied yet, so this approver has to agree to everything that is left.
+        if ($by && $decision === 'approved' && ! $final && $waiting && $routing->next($waiting, $by)) {
+            if (collect($request->changes)->where('decision', 'pending')->pluck('key')->diff($keys)->isNotEmpty()) {
+                throw ValidationException::withMessages(['selected.'.$request->id => 'Someone else approves after you. Reject what is wrong first, then approve all the rest together.']);
+            }
+            $routing->advance('profile_changes', $request->id, $by, $comment);
+
+            return;
+        }
         $request->loadMissing('employee.user');
         $changes = $request->changes;
         $profile = $request->employee->profileRecord();
@@ -66,7 +91,7 @@ class ProfileChangeDecision
         $request->status = $status;
         $request->save();
         $profile->pruneFiles($before);
-        AuditLog::record('Profile change '.$decision, 'Employee', $request->employee->employee_code.' '.$request->employee->display_name, ['fields' => $keys] + ($comment !== '' ? ['comment' => $comment] : []));
+        $this->audit($automatic ? null : $by, 'Profile change '.$decision, $request, ['fields' => $keys] + ($comment !== '' ? ['comment' => $comment] : []));
         $rejected = collect($changes)->where('decision', 'rejected');
         $request->update([
             'changes' => $changes, 'status' => $status,
@@ -76,7 +101,7 @@ class ProfileChangeDecision
         ]);
 
         if ($pending === 0) {
-            app(ApprovalRouting::class)->settle('profile_changes', $request->id, $status === 'rejected' ? 'rejected' : 'approved', $by);
+            app(ApprovalRouting::class)->settle('profile_changes', $request->id, $status === 'rejected' ? 'rejected' : 'approved', $by, $comment);
         }
 
         // Nothing of this employee's is left to check: documents waiting for their details can go out

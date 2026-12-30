@@ -14,7 +14,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Livewire\Component;
 
-/** LA-12: HR asks for a credit or debit; a Super Admin approves it under My approvals. */
+/** LA-12: HR asks for a credit or debit; another HR approver or a Super Admin approves it under My approvals. */
 class Adjustments extends Component
 {
     public ?int $employeeId = null;
@@ -44,14 +44,14 @@ class Adjustments extends Component
         DB::transaction(function () use ($me, $employee) {
             $a = BalanceAdjustment::create(['employee_id' => $employee->id, 'leave_type_id' => $this->typeId, 'year' => today()->year,
                 'days' => $this->direction === 'add' ? (float) $this->days : -(float) $this->days, 'reason' => trim($this->reason), 'status' => 'pending', 'maker_id' => $me->id]);
-            $assignment = app(ApprovalRouting::class)->assign('balance_adjustments', $a->id, $employee);
-            if (! $assignment || $assignment->approver_id === $me->id) {
-                throw ValidationException::withMessages(['employeeId' => 'No other Super Admin can approve this. Add a second Super Admin.']);
+            // The person who asks is never the one who approves.
+            if (! app(ApprovalRouting::class)->assign('balance_adjustments', $a->id, $employee)) {
+                throw ValidationException::withMessages(['employeeId' => 'Nobody else can approve this. Add a second HR approver or Super Admin.']);
             }
             AuditLog::record('Balance adjustment requested', 'Leave balance', $employee->employee_code.' '.$employee->display_name, ['days' => $a->days, 'reason' => $a->reason]);
         });
         $this->reset('employeeId', 'typeId', 'days', 'reason');
-        session()->flash('status', 'Sent to a Super Admin. The balance changes when it is approved.');
+        session()->flash('status', 'Sent for approval. The balance changes when it is approved.');
     }
 
     public function render()

@@ -304,7 +304,7 @@
         <div class="ml-auto flex flex-wrap justify-end gap-2">
             <button type="button" wire:click="saveDraft" wire:loading.attr="disabled" class="btn">Save Draft</button>
             <a href="{{ route('documents') }}" wire:navigate class="btn">Cancel</a>
-            <button type="button" wire:click="publish" wire:loading.attr="disabled" class="btn-primary">{{ $templateId ? 'Publish Template' : 'Add Template' }}</button>
+            @can('templates.publish')<button type="button" wire:click="publish" wire:loading.attr="disabled" class="btn-primary">{{ $templateId ? 'Publish Template' : 'Add Template' }}</button>@endcan
         </div>
     </div>
     <livewire:document-merge />

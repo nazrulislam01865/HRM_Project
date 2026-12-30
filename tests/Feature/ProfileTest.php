@@ -185,6 +185,12 @@ test('certificates and previous-job letters can be uploaded per row and opened o
     test()->get(route('employees.file', ['employee' => $employee, 'path' => $path]))->assertOk();
     test()->get(route('employees.file', ['employee' => $employee, 'path' => '.env']))->assertNotFound();
 
+    // Opening the profile is not enough: uploads need "Uploaded documents".
+    test()->actingAs(makeUser($company, ['employee_profiles.view', 'field_access.employment']))->get(route('employees.show', ['employee' => $employee, 'tab' => 'employment']))
+        ->assertOk()->assertSee('Acme')->assertDontSee('payslip.pdf');
+    test()->get(route('employees.file', ['employee' => $employee, 'path' => $path]))->assertNotFound();
+    test()->actingAs(makeUser($company, ['employee_profiles.view', 'field_access.documents']))->get(route('employees.file', ['employee' => $employee, 'path' => $path]))->assertOk();
+
     $other = makeUser($company, ['profile.self']);
     employeeFor($other, $company, 'EMP-002');
     test()->actingAs($other)->get(route('employees.file', ['employee' => $employee, 'path' => $path]))->assertForbidden();

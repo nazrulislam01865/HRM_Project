@@ -3,6 +3,7 @@
         <select wire:model.live="status" class="input" aria-label="Status">
             <option value="all">All</option><option value="pending">Waiting</option><option value="approved">Approved</option><option value="rejected">Rejected</option>
         </select>
+        @can('leave_requests.export')<button type="button" wire:click="export" wire:loading.attr="disabled" class="btn whitespace-nowrap">Export CSV</button>@endcan
     </x-page-header>
     @include('livewire.leave.flash')
     <div class="space-y-3">

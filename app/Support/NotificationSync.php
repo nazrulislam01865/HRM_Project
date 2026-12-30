@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\ApprovalAssignment;
 use App\Models\EmployeeDocument;
 use App\Models\ProfileChangeRequest;
 use App\Models\RoleChange;
@@ -32,6 +33,7 @@ class NotificationSync
                 'profile_change' => ProfileChangeRequest::withoutGlobalScopes()->whereKey($id)->where('status', '!=', 'pending')->exists(),
                 'role_request' => UserRole::withoutGlobalScopes()->whereKey($id)->where('status', '!=', 'pending')->exists(),
                 'role_change' => RoleChange::withoutGlobalScopes()->whereKey($id)->where('status', '!=', 'pending')->exists(),
+                'approval' => ApprovalAssignment::withoutGlobalScopes()->whereKey($id)->where('status', '!=', 'pending')->exists(),
                 default => false,
             };
 

@@ -26,6 +26,11 @@ class Schedules extends SetupPage
 
     private const DAYS = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat', 7 => 'Sun'];
 
+    protected function isLive(Model|array $row): bool
+    {
+        return true;
+    }
+
     protected function fields(): array
     {
         return [

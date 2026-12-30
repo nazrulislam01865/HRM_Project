@@ -20,6 +20,8 @@ function rolesCompany(): array
     $company = Company::create(['name' => 'Acme', 'code' => 'ACME']);
     Role::ensureDefaults($company->id);
     $roles = Role::withoutGlobalScopes()->where('company_id', $company->id)->get()->keyBy('slug');
+    // These rules matter once the HR Administrator may manage users at all.
+    $roles['admin']->update(['permissions' => [...$roles['admin']->permissions, 'users.view', 'users.update', 'roles.view']]);
     $make = fn (string $slug) => User::factory()->create(['company_id' => $company->id, 'role_id' => $roles[$slug]->id]);
 
     return [$company, $roles, $make('super-admin'), $make('super-admin'), $make('admin'), $make('employee')];

@@ -7,10 +7,10 @@ use App\Models\DocumentCategory;
 use App\Models\Employee;
 use App\Models\HrDocument;
 use App\Services\DocumentService;
+use App\Support\RequiresPermission;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -72,7 +72,7 @@ class DocumentLibrary extends Component
         $this->viewingId = null;
     }
 
-    #[\App\Support\RequiresPermission('templates.update')]
+    #[RequiresPermission('templates.publish')]
     public function toggleArchive(int $id): void
     {
         $doc = HrDocument::findOrFail($id);
@@ -80,7 +80,7 @@ class DocumentLibrary extends Component
         AuditLog::record($doc->archived_at ? 'Template archived' : 'Template restored', 'HrDocument', $doc->title);
     }
 
-    #[\App\Support\RequiresPermission('assign.create')]
+    #[RequiresPermission('assign.create')]
     public function openAssign(?int $templateId = null): void
     {
         $this->resetErrorBag();
@@ -97,7 +97,7 @@ class DocumentLibrary extends Component
         $this->resetErrorBag();
     }
 
-    #[\App\Support\RequiresPermission('assign.create')]
+    #[RequiresPermission('assign.create')]
     public function assignDocuments()
     {
         $companyId = auth()->user()->company_id;
@@ -156,7 +156,7 @@ class DocumentLibrary extends Component
     }
 
     /** Copy a template as a draft with the next version number, then open it for editing. */
-    #[\App\Support\RequiresPermission('templates.create')]
+    #[RequiresPermission('templates.create')]
     public function createVersion(int $id)
     {
         $doc = HrDocument::findOrFail($id);
@@ -180,7 +180,7 @@ class DocumentLibrary extends Component
         return trim($version).'.1';
     }
 
-    #[\App\Support\RequiresPermission('templates.create')]
+    #[RequiresPermission('templates.create')]
     public function duplicate(int $id)
     {
         $doc = HrDocument::findOrFail($id);

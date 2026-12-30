@@ -4,8 +4,10 @@ namespace App\Livewire;
 
 use App\Models\AuditLog;
 use App\Models\DocumentCategory;
+use App\Models\DocumentVariable;
 use App\Models\HrDocument;
 use App\Services\DocumentService;
+use App\Support\RequiresPermission;
 use App\Support\SafeHtml;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -73,13 +75,13 @@ class DocumentTemplateBuilder extends Component
         return $names;
     }
 
-    #[\App\Support\RequiresPermission('templates.create', 'templates.update')]
+    #[RequiresPermission('templates.create', 'templates.update')]
     public function saveDraft()
     {
         return $this->persist('draft');
     }
 
-    #[\App\Support\RequiresPermission('templates.create', 'templates.update')]
+    #[RequiresPermission('templates.publish')]
     public function publish()
     {
         return $this->persist('active');
@@ -89,6 +91,8 @@ class DocumentTemplateBuilder extends Component
     {
         $existing = $this->template();
         abort_unless(auth()->user()->can($existing ? 'templates.update' : 'templates.create'), 403);
+        // Saving over a published template would take it offline, so that needs the publish permission too.
+        abort_if($status === 'draft' && $existing?->status === 'active' && ! auth()->user()->can('templates.publish'), 403, 'This template is published. Create a new version instead.');
         $text = trim(strip_tags(str_replace(['<br>', '&nbsp;'], ' ', $this->content)));
 
         $this->validate([
@@ -155,7 +159,7 @@ class DocumentTemplateBuilder extends Component
      * Save a new custom variable to the company's library and return its key for the editor to insert.
      * source: input (HR types it when assigning) or profile (read from an employee field).
      */
-    #[\App\Support\RequiresPermission('templates.create', 'templates.update')]
+    #[RequiresPermission('templates.create', 'templates.update')]
     public function createVariable(string $label, string $source = 'input', ?string $field = null, ?string $default = null): ?string
     {
         $label = trim(preg_replace('/\s+/', ' ', $label));
@@ -174,7 +178,7 @@ class DocumentTemplateBuilder extends Component
             throw ValidationException::withMessages($errors);
         }
 
-        $variable = \App\Models\DocumentVariable::firstOrNew(['key' => $key]);
+        $variable = DocumentVariable::firstOrNew(['key' => $key]);
         if (! $variable->exists) {
             $variable->fill([
                 'label' => Str::limit($label, 100, ''), 'source' => $source === 'profile' ? 'profile' : 'input',
@@ -215,7 +219,7 @@ class DocumentTemplateBuilder extends Component
         return $items;
     }
 
-    #[\App\Support\RequiresPermission('templates.create', 'templates.update')]
+    #[RequiresPermission('templates.create', 'templates.update')]
     public function resetFooter(): void
     {
         $this->footer = DocumentService::FOOTER_DEFAULT;

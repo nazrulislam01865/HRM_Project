@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Models\Concerns\BelongsToCompany;
 use App\Services\ApprovalRouting;
+use App\Services\ProfileChangeDecision;
 use App\Support\Access;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -27,7 +28,7 @@ class ProfileChangeRequest extends Model
         return ['changes' => 'array', 'decided_at' => 'datetime', 'appealed_at' => 'datetime', 'appeal_decided_at' => 'datetime'];
     }
 
-    /** The approval this request is waiting on (or last settled). */
+    /** The approvals of this request, one for each step it reached. */
     public function assignment(): HasOne
     {
         return $this->hasOne(ApprovalAssignment::class, 'subject_id')->withoutGlobalScopes()->where('workflow', 'profile_changes');
@@ -98,9 +99,16 @@ class ProfileChangeRequest extends Model
             // Route it from the employee's own record: the rule says who (reporting manager, HR, a role...).
             $assignment = app(ApprovalRouting::class)->assign('profile_changes', $request->id, $employee);
 
+            // The workflow is set to need no approval.
+            if ($assignment?->status === 'approved') {
+                app(ProfileChangeDecision::class)->decide($request, 'approved', $keys, '', null, true);
+
+                return;
+            }
+
             // HR approvers (the default rule): only reviewers whose scope reaches this employee, never the employee themself.
             // A Super Admin only when no one else can decide (for example, the request is from HR itself).
-            if (! $assignment || $assignment->pool === 'hr') {
+            if ($assignment?->pool === 'hr' || $assignment?->resolved_as === 'nobody') {
                 $requester = $employee->user_id ? User::find($employee->user_id) : null;
                 $reviewers = User::firstLine(User::withPermission('profile_changes.approve', $request->company_id)
                     ->filter(fn (User $u) => $u->is_active && $u->id !== $employee->user_id && Access::reaches($u, $employee, 'profile_changes')

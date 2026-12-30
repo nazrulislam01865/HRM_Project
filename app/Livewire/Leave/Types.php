@@ -3,6 +3,7 @@
 namespace App\Livewire\Leave;
 
 use App\Models\LeaveType;
+use Illuminate\Database\Eloquent\Model;
 
 /** LA-01: leave categories. */
 class Types extends SetupPage
@@ -20,6 +21,11 @@ class Types extends SetupPage
     protected function subtitle(): string
     {
         return 'Categories of leave. Days are set in a leave plan, not here.';
+    }
+
+    protected function isLive(Model|array $row): bool
+    {
+        return (bool) $row['is_active'];
     }
 
     protected function fields(): array

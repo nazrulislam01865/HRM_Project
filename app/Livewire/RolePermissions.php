@@ -3,6 +3,8 @@
 namespace App\Livewire;
 
 use App\Models\AuditLog;
+use App\Models\Department;
+use App\Models\Employee;
 use App\Models\Role;
 use App\Models\RoleChange;
 use App\Models\User;
@@ -26,6 +28,9 @@ class RolePermissions extends Component
 
     /** @var array<string, string> */
     public array $scopes = [];
+
+    /** What the "Custom selection" scope covers. @var array{departments: array, offices: array, employees: array} */
+    public array $custom = ['departments' => [], 'offices' => [], 'employees' => []];
 
     public string $name = '';
 
@@ -57,12 +62,21 @@ class RolePermissions extends Component
         $this->role = $role;
         $this->permissions = $role->grants();
         $this->scopes = $this->withDefaultScopes($role->scopes ?? []);
+        $this->custom = $this->customOf($role->custom_scope);
         $this->name = $role->name;
         $this->description = (string) $role->description;
         $this->rank = $role->rank;
         $this->isActive = $role->is_active;
         $this->protectDelete = $role->protect_delete;
         $this->reason = '';
+    }
+
+    /** @return array{departments: array, offices: array, employees: array} */
+    private function customOf(?array $custom): array
+    {
+        $ids = fn (string $kind) => collect($custom[$kind] ?? [])->filter()->map(fn ($id) => (int) $id)->sort()->values()->all();
+
+        return ['departments' => $ids('departments'), 'offices' => collect($custom['offices'] ?? [])->filter()->sort()->values()->all(), 'employees' => $ids('employees')];
     }
 
     /** May the signed-in user change this role now? */
@@ -148,6 +162,21 @@ class RolePermissions extends Component
             'reason' => ['nullable', 'string', 'max:500'],
         ], [], ['permissions.*' => 'permission', 'scopes.*' => 'data scope']);
 
+        $custom = $this->customOf($this->custom);
+        $usesCustom = in_array('custom', collect($this->scopes)->filter(fn ($v, $b) => in_array("$b.view", $this->permissions, true))->all(), true);
+        if ($usesCustom && ! array_filter($custom)) {
+            $this->addError('custom', 'Choose at least one department, office or person for the custom selection.');
+
+            return;
+        }
+        $companyId = $me->company_id;
+        if (Department::where('company_id', $companyId)->whereIn('id', $custom['departments'])->count() !== count($custom['departments'])
+            || Employee::where('company_id', $companyId)->whereIn('id', $custom['employees'])->count() !== count($custom['employees'])) {
+            $this->addError('custom', 'Part of this selection no longer exists. Choose it again.');
+
+            return;
+        }
+
         if (! $this->isDirty()) {
             session()->flash('notice', 'Nothing changed.');
 
@@ -163,6 +192,7 @@ class RolePermissions extends Component
         $after = [
             'permissions' => $permissions,
             'scopes' => collect($this->scopes)->filter(fn ($v, $b) => Access::isScoped($b) && in_array("$b.view", $permissions, true))->all(),
+            'custom_scope' => $usesCustom ? $custom : null,
             'description' => trim($this->description) ?: null,
         ];
         if (! $builtIn) {
@@ -232,6 +262,9 @@ class RolePermissions extends Component
             'modules' => $modules,
             'actionLabels' => config('access.actions'),
             'scopeLabels' => config('access.scopes'),
+            'departments' => Department::orderBy('name')->get(['id', 'name']),
+            'offices' => Employee::whereNotNull('office_city')->distinct()->orderBy('office_city')->pluck('office_city'),
+            'people' => Employee::orderBy('display_name')->get(['id', 'display_name', 'employee_code']),
             'crud' => ['create' => 'Create', 'view' => 'Read', 'update' => 'Update', 'delete' => 'Delete'],
             'defaults' => $defaults,
             'canEdit' => $this->canEdit(),
@@ -252,6 +285,7 @@ class RolePermissions extends Component
         sort($was);
 
         return $now !== $was || $this->scopes != $this->withDefaultScopes($this->role->scopes ?? [])
+            || $this->customOf($this->custom) !== $this->customOf($this->role->custom_scope)
             || $this->name !== $this->role->name || $this->description !== (string) $this->role->description
             || (int) $this->rank !== $this->role->rank || $this->isActive !== $this->role->is_active || $this->protectDelete !== $this->role->protect_delete;
     }

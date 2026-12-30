@@ -5,6 +5,8 @@ namespace App\Livewire;
 use App\Models\AuditLog;
 use App\Models\Department;
 use App\Models\Employee;
+use App\Support\Csv;
+use App\Support\RequiresPermission;
 use Livewire\Component;
 
 class Reports extends Component
@@ -55,21 +57,13 @@ class Reports extends Component
         };
     }
 
-    #[\App\Support\RequiresPermission('reports.export')]
+    #[RequiresPermission('reports.export')]
     public function export()
     {
         [$headings, $rows] = $this->build();
         AuditLog::record('Report exported', 'Report', self::TYPES[$this->type], ['rows' => count($rows)]);
 
-        return response()->streamDownload(function () use ($headings, $rows) {
-            $out = fopen('php://output', 'w');
-            fputcsv($out, $headings);
-            foreach ($rows as $row) {
-                // Prefix cells that a spreadsheet would run as a formula.
-                fputcsv($out, array_map(fn ($c) => is_string($c) && preg_match('/^[=+\-@\t\r]/', $c) ? "'".$c : $c, $row));
-            }
-            fclose($out);
-        }, $this->type.'-report-'.now()->format('Ymd').'.csv', ['Content-Type' => 'text/csv']);
+        return Csv::download($this->type.'-report', $headings, $rows);
     }
 
     public function render()

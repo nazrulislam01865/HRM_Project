@@ -5,6 +5,7 @@ namespace App\Livewire;
 use App\Models\Employee;
 use App\Models\User;
 use App\Services\EmployeeInvitation;
+use App\Support\Access;
 use App\Support\BackLink;
 use App\Support\RequiresPermission;
 use Livewire\Attributes\Url;
@@ -67,7 +68,9 @@ class ProfileView extends Component
         return view('livewire.profile-view', [
             'back' => BackLink::for($this->from, ['employee' => $this->employee->id]),
             'profile' => $this->employee->profile,
-            'sections' => config('profile.sections'),
+            // Groups of fields this viewer may see (their role's field access).
+            'sees' => $sees = fn (string $group) => Access::seesFields(auth()->user(), $this->employee, $group),
+            'sections' => collect(config('profile.sections'))->map(fn ($fields) => array_filter($fields, fn ($key) => ($g = Access::fieldGroup($key)) === null || $sees($g), ARRAY_FILTER_USE_KEY))->filter()->all(),
         ] + $this->removalData() + $this->profilePageData($this->employee));
     }
 }

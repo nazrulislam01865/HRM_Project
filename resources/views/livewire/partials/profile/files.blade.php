@@ -1,6 +1,8 @@
 {{-- A list of uploaded files. Needs: $employee, $files; optional $remove = ['list' => ..., 'index' => ...] to allow removing. --}}
 @if (empty($files))
     <span class="text-slate-400">No files</span>
+@elseif (! \App\Support\Access::seesFields(auth()->user(), $employee, 'documents'))
+    <span class="text-slate-500">Restricted</span>
 @else
     <ul class="space-y-1">
         @foreach ($files as $f => $file)

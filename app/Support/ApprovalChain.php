@@ -23,7 +23,7 @@ class ApprovalChain
         if ($managerUser) {
             $chain[] = ['role' => 'line_manager', 'label' => 'Line manager', 'user' => $managerUser, 'note' => null];
             foreach (self::cover($managerUser, $workflow) as $d) {
-                $chain[] = ['role' => 'delegate', 'label' => 'Covering for '.$managerUser->name, 'user' => $d->delegate, 'note' => 'until '.$d->ends_on->format('d M Y')];
+                $chain[] = ['role' => 'delegate', 'label' => 'Covering for '.$managerUser->name, 'user' => $d->delegate, 'note' => 'until '.$d->lastDay()?->format('d M Y')];
             }
         }
         $dept = $employee->department_id ? $employee->department()->withoutGlobalScopes()->first() : null;
@@ -32,16 +32,13 @@ class ApprovalChain
             if ($headUser && $headUser->id !== $employee->user_id) {
                 $chain[] = ['role' => $role, 'label' => $label, 'user' => $headUser, 'note' => $dept->sync_approvals ? null : 'approval sync is off'];
                 foreach (self::cover($headUser, $workflow) as $d) {
-                    $chain[] = ['role' => 'delegate', 'label' => 'Covering for '.$headUser->name, 'user' => $d->delegate, 'note' => 'until '.$d->ends_on->format('d M Y')];
+                    $chain[] = ['role' => 'delegate', 'label' => 'Covering for '.$headUser->name, 'user' => $d->delegate, 'note' => 'until '.$d->lastDay()?->format('d M Y')];
                 }
             }
         }
-        $key = ApprovalRouting::hrKey($workflow);
-        if ($key) {
-            $hr = User::firstLine(User::withPermission($key, $employee->company_id)->where('is_active', true)->where('id', '!=', $employee->user_id))->first();
-            if ($hr) {
-                $chain[] = ['role' => 'hr', 'label' => 'HR approvers', 'user' => $hr, 'note' => null];
-            }
+        $hr = User::firstLine(ApprovalRouting::hrApprovers($workflow, $employee->company_id)->where('id', '!=', $employee->user_id))->first();
+        if ($hr) {
+            $chain[] = ['role' => 'hr', 'label' => 'HR approvers', 'user' => $hr, 'note' => null];
         }
 
         return $chain;

@@ -107,7 +107,7 @@ class RoleManager extends Component
             'code' => ['required', 'string', 'max:40', 'regex:/^[A-Z][A-Z0-9_]*$/', Rule::unique('roles', 'code')->where('company_id', $me->company_id)],
             'description' => ['nullable', 'string', 'max:500'],
             'parentId' => ['nullable', Rule::exists('roles', 'id')->where('company_id', $me->company_id)],
-            'defaultScope' => [Rule::in(array_keys(config('access.scopes')))],
+            'defaultScope' => [Rule::in(array_diff(array_keys(config('access.scopes')), ['custom']))],
             'rank' => [Rule::in([20, 30, 50, 90])],
             'sensitive.*' => [Rule::in(array_keys(config('access.sensitive')))],
         ], ['code.regex' => 'Use capital letters, numbers and underscores, starting with a letter (e.g. HR_MANAGER).'], ['parentId' => 'role to copy']);

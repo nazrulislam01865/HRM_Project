@@ -13,13 +13,13 @@ class Role extends Model
 {
     use BelongsToCompany;
 
-    protected $fillable = ['company_id', 'name', 'slug', 'code', 'description', 'parent_id', 'rank', 'is_system', 'protect_delete', 'is_active', 'permissions', 'scopes'];
+    protected $fillable = ['company_id', 'name', 'slug', 'code', 'description', 'parent_id', 'rank', 'is_system', 'protect_delete', 'is_active', 'permissions', 'scopes', 'custom_scope'];
 
     protected $attributes = ['rank' => 30, 'is_active' => true, 'protect_delete' => false];
 
     protected function casts(): array
     {
-        return ['is_system' => 'boolean', 'protect_delete' => 'boolean', 'is_active' => 'boolean', 'permissions' => 'array', 'scopes' => 'array', 'rank' => 'integer'];
+        return ['is_system' => 'boolean', 'protect_delete' => 'boolean', 'is_active' => 'boolean', 'permissions' => 'array', 'scopes' => 'array', 'custom_scope' => 'array', 'rank' => 'integer'];
     }
 
     protected static function booted(): void
@@ -33,14 +33,16 @@ class Role extends Model
         static::deleted(fn () => User::$accessVersion++);
     }
 
-    /** Create (or find) the built-in roles (Super Admin, Admin, Line Manager, Employee) for a company. Returns the Super Admin role. */
+    /** Create (or find) the built-in roles (config/access.php 'roles') for a company. Returns the Super Admin role. */
     public static function ensureDefaults(int $companyId): self
     {
         $super = null;
         foreach (config('access.roles') as $slug => $def) {
+            // A company may already have its own role with this name or code.
+            $taken = static::withoutGlobalScopes()->where('company_id', $companyId)->where('name', $def['name'])->where(fn ($q) => $q->whereNull('slug')->orWhere('slug', '!=', $slug))->exists();
             $role = static::withoutGlobalScopes()->firstOrCreate(
                 ['company_id' => $companyId, 'slug' => $slug],
-                ['name' => $def['name'], 'code' => $def['code'] ?? null, 'description' => $def['description'] ?? null, 'rank' => $def['rank'],
+                ['name' => $def['name'].($taken ? ' (built-in)' : ''), 'code' => static::uniqueCode($def['code'] ?? $def['name'], $companyId), 'description' => $def['description'] ?? null, 'rank' => $def['rank'],
                     'is_system' => $slug === 'super-admin', 'protect_delete' => true,
                     'permissions' => $def['permissions'] ?? [], 'scopes' => $def['scopes'] ?? null],
             );

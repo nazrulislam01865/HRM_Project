@@ -26,6 +26,11 @@ class PlanRules extends SetupPage
         return 'Days and controls for one leave type in one plan. Changing a rule does not change days already granted.';
     }
 
+    protected function isLive(Model|array $row): bool
+    {
+        return LeavePlan::whereKey($row['leave_plan_id'])->where('status', 'active')->exists();
+    }
+
     protected function fields(): array
     {
         $plan = $this->form['leave_plan_id'] ?? null;

@@ -125,6 +125,28 @@
         </ul>
     </section>
 
+    @if (in_array('custom', $scopes, true))
+        <section class="card mb-4" aria-labelledby="rp-custom">
+            <h2 id="rp-custom" class="font-semibold text-slate-900">Custom selection</h2>
+            <p class="mb-3 text-sm text-slate-500">Screens set to “Custom selection” reach everyone in these departments and offices, and these people.</p>
+            <div class="grid gap-4 md:grid-cols-3">
+                @foreach (['departments' => ['Departments', $departments->pluck('name', 'id')], 'offices' => ['Offices', $offices->mapWithKeys(fn ($o) => [$o => $o])], 'employees' => ['People', $people->mapWithKeys(fn ($p) => [$p->id => $p->display_name.' ('.$p->employee_code.')'])]] as $kind => [$label, $options])
+                    <fieldset class="min-w-0">
+                        <legend class="label">{{ $label }}</legend>
+                        <div class="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-3 text-sm">
+                            @forelse ($options as $value => $text)
+                                <label class="flex items-center gap-2" wire:key="cs-{{ $kind }}-{{ $loop->index }}"><input type="checkbox" value="{{ $value }}" wire:model.live="custom.{{ $kind }}" @disabled(! $canEdit)> <span class="truncate">{{ $text }}</span></label>
+                            @empty
+                                <p class="text-slate-500">Nothing to choose yet.</p>
+                            @endforelse
+                        </div>
+                    </fieldset>
+                @endforeach
+            </div>
+            @error('custom')<p class="error mt-2">{{ $message }}</p>@enderror
+        </section>
+    @endif
+
     {{-- The matrix --}}
     <section class="card p-0">
         <div class="overflow-x-auto">
@@ -204,7 +226,7 @@
                                                 'cursor-pointer' => $canEdit, 'cursor-not-allowed opacity-80' => ! $canEdit,
                                             ]) @if ($protected) title="Protected: only a Super Admin grants this" @endif>
                                                 <input type="checkbox" class="h-3.5 w-3.5 accent-[var(--brand)]" @checked($on) @disabled(! $canEdit) wire:click="toggle('{{ $key }}')">
-                                                {{ ['export' => 'Export allowed', 'approve' => 'Approval authority', 'invite' => 'Invite to portal', 'sensitive' => 'Unmasked sensitive data'][$action] ?? $actionLabels[$action] }}
+                                                {{ ['export' => 'Export allowed', 'approve' => 'Approval authority', 'publish' => 'Publish', 'reassign' => 'Reassign requests', 'override' => 'Override decisions', 'invite' => 'Invite to portal', 'sensitive' => 'Unmasked sensitive data'][$action] ?? $actionLabels[$action] }}
                                                 @if ($protected)<svg class="h-3 w-3 text-red-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-label="Protected"><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z"/></svg>@endif
                                             </label>
                                         @empty

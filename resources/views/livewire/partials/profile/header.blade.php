@@ -29,7 +29,7 @@
         @else
             <div class="flex h-20 w-20 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-2xl font-bold text-[var(--brand)] ring-1 ring-blue-100" aria-hidden="true">{{ $initials }}</div>
         @endif
-        <div class="min-w-0 flex-1">
+        <div class="min-w-0 flex-1 basis-44 break-words">
             <h2 class="text-lg font-bold text-slate-900">{{ $employee->display_name }}</h2>
             <p class="font-semibold text-slate-800">{{ $employee->position?->name }} · {{ $employee->department?->name }}</p>
             <p class="text-sm text-slate-600">{{ $employee->work_email }}</p>

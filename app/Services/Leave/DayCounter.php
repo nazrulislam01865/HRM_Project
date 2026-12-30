@@ -5,19 +5,29 @@ namespace App\Services\Leave;
 use App\Models\Employee;
 use App\Models\Holiday;
 use App\Models\WorkSchedule;
+use App\Services\Attendance\PolicyResolver;
 use Carbon\CarbonInterface;
 use Carbon\CarbonPeriod;
+use Illuminate\Support\Collection;
 
 /** Which days of a range are charged: working days of the employee's schedule, less published holidays. */
 class DayCounter
 {
-    public function scheduleFor(Employee $employee): WorkSchedule
+    public function __construct(private PolicyResolver $policies) {}
+
+    /** The shift of an attendance assignment rule, else the schedule of their country, else the default one. */
+    public function scheduleFor(Employee $employee, ?CarbonInterface $on = null): WorkSchedule
     {
-        $schedules = WorkSchedule::withoutGlobalScopes()->where('company_id', $employee->company_id)->orderBy('id')->get();
+        return $this->policies->ruleFor($employee, $on)?->schedule ?? $this->countrySchedule($employee);
+    }
+
+    public function countrySchedule(Employee $employee, ?Collection $schedules = null): WorkSchedule
+    {
+        $schedules ??= WorkSchedule::withoutGlobalScopes()->where('company_id', $employee->company_id)->orderBy('id')->get();
 
         return $schedules->firstWhere('country', $employee->work_country)
             ?? $schedules->firstWhere('is_default', true)
-            ?? new WorkSchedule(['days' => [1, 2, 3, 4, 5], 'timezone' => 'Asia/Dhaka']);
+            ?? new WorkSchedule(['name' => 'Standard', 'days' => [1, 2, 3, 4, 5], 'start_time' => '09:00', 'end_time' => '18:00', 'break_minutes' => 60, 'grace_minutes' => 10, 'timezone' => 'Asia/Dhaka']);
     }
 
     /** @return array<string, string> date => holiday name, for the employee's country and city */
@@ -33,7 +43,7 @@ class DayCounter
     /** @return array<int, string> the charged dates */
     public function charged(Employee $employee, CarbonInterface $from, CarbonInterface $to, bool $countOffDays = false): array
     {
-        $days = $this->scheduleFor($employee)->days;
+        $days = $this->scheduleFor($employee, $from)->days;
         $holidays = $this->holidays($employee, $from, $to);
         $out = [];
         foreach (CarbonPeriod::create($from, $to) as $date) {

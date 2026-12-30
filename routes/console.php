@@ -1,7 +1,9 @@
 <?php
 
+use App\Models\Employee;
 use App\Models\EmployeeDocument;
 use App\Services\AccessApprovals;
+use App\Services\Attendance\DayBuilder;
 use App\Services\DocumentService;
 use App\Services\Leave\Entitlements;
 use App\Services\SlaEngine;
@@ -54,3 +56,11 @@ Artisan::command('leave:daily', function () {
 })->purpose('Post leave entitlements and update who is on leave');
 
 Schedule::command('leave:daily')->dailyAt('00:30');
+
+// Hourly, because the day ends at a different time in each country: close days with nothing or no check-out recorded.
+Artisan::command('attendance:close', function () {
+    app(DayBuilder::class)->fill(Employee::withoutGlobalScopes()->whereNull('archived_at')->get(), now()->subDays(7)->toDateString(), now()->toDateString());
+    $this->info('Attendance days are up to date.');
+})->purpose('Close attendance days: absent, on leave, holiday, missing check-out');
+
+Schedule::command('attendance:close')->hourlyAt(10)->withoutOverlapping();

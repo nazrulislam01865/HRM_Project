@@ -27,6 +27,13 @@ function accessCompany(): array
     return [$company, $make('super-admin'), $make('admin'), $make('employee'), $roles];
 }
 
+/** The Super Admin may hand user management back to the HR Administrator; the rank rules then still apply. */
+function letHrAdminManageUsers(User $admin): void
+{
+    $admin->role->update(['permissions' => [...$admin->role->permissions, 'users.view', 'users.update', 'roles.view']]);
+    test()->actingAs($admin->fresh());
+}
+
 test('the tree gives every branch key, translates old keys and turns view on with any other action', function () {
     expect(Access::keys())->toContain('add_employee.create', 'employee_profiles.sensitive', 'sent_emails.view')
         ->and(Access::normalize(['employees.view']))->toBe(['directory.view'])
@@ -49,6 +56,11 @@ test('admin adds employees but cannot delete master data, change company setting
     test()->get('/company')->assertOk()->assertSee('Only a Super Admin can change them');
     Livewire::test(CompanySetup::class)->set('name', 'Hacked')->call('save')->assertForbidden();
     test()->get('/sent-emails')->assertForbidden();
+    // Users, roles and approval workflows belong to the Super Admin, unless that role is given "view" again.
+    foreach (['/roles', '/users', '/approval-rules'] as $page) {
+        test()->get($page)->assertForbidden();
+    }
+    letHrAdminManageUsers($admin);
     test()->get('/roles')->assertOk()->assertSee('Only a Super Admin creates, changes or deletes them');
     Livewire::test(RoleManager::class)->call('openCreate')->assertForbidden();
 });
@@ -135,7 +147,7 @@ test('ranks: admins manage employees only, cannot hand out Admin, and the last S
     $ask = fn (User $target, Role $role, string $kind = 'main') => Livewire::test(UserManager::class)->call('openAssign', $target->id)
         ->set('roleId', (string) $role->id)->set('kind', $kind)->set('reason', 'Needed for the audit')->call('submit');
 
-    test()->actingAs($admin);
+    letHrAdminManageUsers($admin);
     $ask($employeeUser, $roles['admin'])->assertHasErrors('targetIds');
     expect($employeeUser->fresh()->role_id)->toBe($roles['employee']->id);
     Livewire::test(UserManager::class)->call('toggleActive', $otherAdmin->id);

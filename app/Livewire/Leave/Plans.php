@@ -33,6 +33,11 @@ class Plans extends SetupPage
         ];
     }
 
+    protected function isLive(Model|array $row): bool
+    {
+        return $row['status'] === 'active';
+    }
+
     protected function columns(): array
     {
         return ['Plan' => fn ($r) => $r->name, 'Effective from' => fn ($r) => $r->effective_from->format('d M Y'),

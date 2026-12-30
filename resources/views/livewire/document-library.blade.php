@@ -83,7 +83,7 @@
                                     <x-actions-menu :label="'More actions for '.$doc->title">
                                         <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="view({{ $doc->id }})">Preview</button>
                                         <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="createVersion({{ $doc->id }})">Create New Version</button>
-                                        <button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="toggleArchive({{ $doc->id }})">{{ $doc->archived_at ? 'Restore' : 'Archive' }}</button>
+                                        @can('templates.publish')<button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="toggleArchive({{ $doc->id }})">{{ $doc->archived_at ? 'Restore' : 'Archive' }}</button>@endcan
                                     </x-actions-menu>
                                 </div>
                             </td>

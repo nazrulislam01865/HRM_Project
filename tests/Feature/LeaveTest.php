@@ -1,14 +1,17 @@
 <?php
 
+use App\Livewire\ApprovalDelegations;
 use App\Livewire\Leave;
 use App\Livewire\MyApprovals;
 use App\Models\ApprovalAssignment;
+use App\Models\ApprovalDelegation;
 use App\Models\BalanceAdjustment;
 use App\Models\Company;
 use App\Models\Department;
 use App\Models\Employee;
 use App\Models\Holiday;
 use App\Models\LeaveAssignmentRule;
+use App\Models\LeaveLedgerEntry;
 use App\Models\LeavePlan;
 use App\Models\LeaveRequest;
 use App\Models\LeaveRule;
@@ -16,6 +19,8 @@ use App\Models\LeaveType;
 use App\Models\Position;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\ApprovalRouting;
+use App\Services\Leave\BalanceHistory;
 use App\Services\Leave\Entitlements;
 use App\Services\Leave\LeaveRequests;
 use App\Services\Leave\Ledger;
@@ -71,7 +76,7 @@ test('grants post once, and are prorated for someone who joins during the year',
     expect(app(Ledger::class)->balance($late->id, $c['casual']->id, 2026)['allocated'])->toBe(5.0);
 });
 
-test('a request holds days, goes to the line manager, and approval uses them', function () {
+test('a request holds days, goes to the line manager and then HR, and the last approval uses them', function () {
     $c = leaveCompany();
     test()->actingAs($c['staffUser']);
     $r = ask($c, '2026-02-10', '2026-02-11');
@@ -81,6 +86,14 @@ test('a request holds days, goes to the line manager, and approval uses them', f
 
     test()->actingAs($c['managerUser']);
     Livewire::test(MyApprovals::class)->assertSee('Casual Leave')->call('approve', ApprovalAssignment::first()->id);
+
+    // The manager agreed; HR has the last word, and the days stay on hold until then.
+    $second = ApprovalAssignment::latest('id')->first();
+    expect($r->fresh()->status)->toBe('pending')->and($second->step)->toBe(2)->and($second->pool)->toBe('hr')
+        ->and(bal($c))->toMatchArray(['used' => 0.0, 'pending' => 2.0])
+        ->and(fn () => app(LeaveRequests::class)->decide($r->id, true, '', $c['managerUser']))->toThrow(HttpException::class);
+    test()->actingAs($c['hr']);
+    Livewire::test(MyApprovals::class)->call('approve', $second->id);
 
     expect($r->fresh()->status)->toBe('approved')
         ->and(bal($c))->toMatchArray(['used' => 2.0, 'pending' => 0.0, 'available' => 8.0]);
@@ -97,6 +110,8 @@ test('rejection and withdrawal release every held day, and cancellation returns 
 
     $d = ask($c, '2026-02-12');
     app(LeaveRequests::class)->decide($d->id, true, '', $c['managerUser']);
+    app(LeaveRequests::class)->decide($d->id, true, '', $c['hr']);
+    // Cancelling needs the manager only.
     app(LeaveRequests::class)->requestCancel($d->fresh());
     app(LeaveRequests::class)->decide($d->id, true, '', $c['managerUser']);
     expect($d->fresh()->status)->toBe('cancelled')->and(bal($c)['available'])->toBe(10.0);
@@ -189,4 +204,77 @@ test('the setup forms save', function () {
     Livewire::test(Leave\PlanRules::class)->call('open')->set('form.leave_plan_id', $c['plan']->id)
         ->set('form.leave_type_id', LeaveType::where('code', 'SL')->value('id'))->set('form.annual_days', 14)->call('save')->assertHasNoErrors();
     expect(bal($c)['allocated'])->toBe(10.0);
+});
+
+test('a delegation that follows leave covers exactly the days of approved leave', function () {
+    $c = leaveCompany();
+    $cover = User::factory()->create(['company_id' => $c['company']->id, 'role_id' => $c['managerUser']->role_id]);
+    test()->actingAs($c['super']);
+    Livewire::test(ApprovalDelegations::class)->call('open')->set('approverId', $c['managerUser']->id)->set('delegateId', $cover->id)->set('syncLeave', true)->call('save')->assertHasNoErrors();
+    $rule = ApprovalDelegation::sole();
+    expect($rule->ends_on)->toBeNull()->and($rule->state())->toBe('standby');
+
+    test()->actingAs($c['managerUser']);
+    $away = ask($c, '2026-02-10', '2026-02-11', $c['manager']);
+    test()->actingAs($c['super']);
+    app(LeaveRequests::class)->decide($away->id, true, 'Fine', $c['super'], true);
+    expect($rule->state())->toBe('scheduled')->and(ApprovalDelegation::current()->count())->toBe(0)
+        ->and($cover->notifications()->get()->pluck('data.title'))->toContain('You are covering for '.$c['managerUser']->name)
+        ->and($c['managerUser']->notifications()->get()->pluck('data.title'))->not->toContain('Arrange cover for your approvals');
+    test()->get(route('delegations'))->assertOk()->assertSee('Follows approved leave');
+
+    test()->actingAs($c['staffUser']);
+    ask($c, '2026-02-20');
+    $waiting = ApprovalAssignment::where('status', 'pending')->sole();
+    $may = fn () => app(ApprovalRouting::class)->canDecide($cover->fresh(), $waiting->fresh());
+    expect($may())->toBeFalse();
+    test()->travelTo('2026-02-11 09:00');
+    User::$accessVersion++;
+    expect($rule->state())->toBe('active')->and($may())->toBeTrue();
+    test()->travelTo('2026-02-12 09:00');
+    User::$accessVersion++;
+    expect($may())->toBeFalse()->and($rule->state())->toBe('standby');
+});
+
+test('HR exports leave requests and balances, a line manager cannot', function () {
+    $c = leaveCompany();
+    test()->actingAs($c['staffUser']);
+    ask($c, '2026-02-10');
+    test()->actingAs($c['hr']);
+    $csv = base64_decode(Livewire::test(Leave\TeamRequests::class)->call('export')->assertFileDownloaded()->effects['download']['content']);
+    expect($csv)->toContain('Staff S')->toContain('Casual Leave')->not->toContain('Family');
+    Livewire::test(Leave\Balances::class)->call('export')->assertFileDownloaded();
+
+    test()->actingAs($c['managerUser']);
+    Livewire::test(Leave\TeamRequests::class)->call('export')->assertForbidden();
+});
+
+test('balance history tells each request as one story, with the days returned after a cancellation', function () {
+    $c = leaveCompany();
+    test()->actingAs($c['staffUser']);
+    $request = ask($c, '2026-02-10');
+    app(LeaveRequests::class)->decide($request->id, true, '', $c['managerUser']);
+    app(LeaveRequests::class)->decide($request->id, true, '', $c['hr']);
+    app(LeaveRequests::class)->requestCancel($request->fresh());
+    app(LeaveRequests::class)->decide($request->id, true, '', $c['managerUser']);
+
+    $items = app(BalanceHistory::class)->items(LeaveLedgerEntry::with('type')->where('employee_id', $c['staff']->id)->get());
+
+    expect($items)->toHaveCount(2)
+        ->and($items[0]['change'])->toBe(0.0)->and($items[0]['after'])->toBe(10.0)
+        ->and(array_column($items[0]['steps'], 'label'))->toBe(['Requested', 'Approved', 'Cancellation approved, days returned'])
+        ->and($items[1]['title'])->toBe('Yearly allowance')->and($items[1]['change'])->toBe(10.0);
+
+    test()->actingAs($c['hr']);
+    Livewire::test(Leave\Balances::class)->set('employee', $c['staff']->id)->assertSee('Cancellation approved, days returned')->assertSee('days left');
+});
+
+test('the form cannot be submitted for dates that would be refused, such as a Sunday', function () {
+    $c = leaveCompany();
+    test()->actingAs($c['staffUser']);
+    $blocked = 'class="btn-primary" disabled';
+
+    Livewire::test(Leave\MyLeave::class)->call('apply')->set('typeId', $c['casual']->id)->set('from', '2026-02-08')
+        ->assertSee('These dates are all weekends or holidays.')->assertSeeHtml($blocked)
+        ->set('from', '2026-02-10')->set('to', '2026-02-10')->assertDontSeeHtml($blocked);
 });

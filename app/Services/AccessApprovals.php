@@ -184,7 +184,7 @@ class AccessApprovals
         DB::transaction(function () use ($change, $actor, $approve, $note, $compensating) {
             $role = $change->role;
             if ($approve) {
-                $after = collect($change->after)->only(['permissions', 'scopes', 'name', 'description', 'rank', 'is_active', 'protect_delete'])->all();
+                $after = collect($change->after)->only(['permissions', 'scopes', 'name', 'description', 'rank', 'is_active', 'protect_delete', 'custom_scope'])->all();
                 if ($role->isBuiltIn()) {
                     unset($after['name'], $after['rank'], $after['is_active'], $after['protect_delete']);
                 }
@@ -272,7 +272,7 @@ class AccessApprovals
     public function snapshot(Role $role): array
     {
         return ['permissions' => $role->grants(), 'scopes' => $role->scopes ?? [], 'name' => $role->name, 'description' => $role->description,
-            'rank' => $role->rank, 'is_active' => $role->is_active, 'protect_delete' => $role->protect_delete];
+            'rank' => $role->rank, 'is_active' => $role->is_active, 'protect_delete' => $role->protect_delete, 'custom_scope' => $role->custom_scope];
     }
 
     private function stillValid(UserRole $a, User $target, Role $role): ?string
@@ -331,7 +331,7 @@ class AccessApprovals
             'permissions added' => $d['added'],
             'permissions removed' => $d['removed'],
             'reach' => collect($d['scopes'])->map(fn ($v) => ['from' => $v['from'] ?? '—', 'to' => $v['to'] ?? '—'])->all(),
-            'settings' => collect($d['fields'])->map(fn ($v) => ['from' => is_bool($v['from']) ? ($v['from'] ? 'on' : 'off') : (string) $v['from'], 'to' => is_bool($v['to']) ? ($v['to'] ? 'on' : 'off') : (string) $v['to']])->all(),
+            'settings' => collect($d['fields'])->map(fn ($v) => ['from' => RoleChange::show($v['from']), 'to' => RoleChange::show($v['to'])])->all(),
             'reason' => $change->reason,
         ]);
     }

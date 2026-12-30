@@ -116,8 +116,12 @@
                                 @endphp
                                 <tr>
                                     <td class="td">{{ $change['label'] }}</td>
-                                    <td class="td">{{ $change['current'] ?: '—' }}</td>
-                                    <td class="td">{{ $change['requested'] ?: '—' }}</td>
+                                    @if (\App\Support\Access::seesChange(auth()->user(), $request->employee, $change['key']))
+                                        <td class="td">{{ $change['current'] ?: '—' }}</td>
+                                        <td class="td">{{ $change['requested'] ?: '—' }}</td>
+                                    @else
+                                        <td class="td text-slate-400" colspan="2">Hidden: your role does not show this information.</td>
+                                    @endif
                                     <td class="td"><span class="badge {{ $rowBadge }} capitalize">{{ $change['decision'] }}</span></td>
                                     <td class="td text-right">
                                         @if (! $canDecide)

@@ -136,7 +136,8 @@ class UserManager extends Component
             'kind' => ['required', Rule::in(array_keys(UserRole::KINDS))],
             'startsOn' => $this->kind === 'main' ? [] : ['required', 'date', 'after_or_equal:today'],
             'endsOn' => $this->kind === 'temporary' ? ['required', 'date', 'after_or_equal:startsOn', 'before_or_equal:'.today()->addYear()->toDateString()] : [],
-            'scope' => ['nullable', Rule::in(array_keys(config('access.scopes')))],
+            // A custom selection lives on the role itself, so it cannot be chosen for one assignment.
+            'scope' => ['nullable', Rule::in(array_diff(array_keys(config('access.scopes')), ['custom']))],
             'departmentId' => ['nullable', Rule::exists('departments', 'id')->where('company_id', $me->company_id)],
             'reason' => ['required', 'string', 'min:5', 'max:500'],
         ], ['endsOn.before_or_equal' => 'A temporary role can last up to one year. For longer, make it permanent.'],

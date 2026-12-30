@@ -52,7 +52,7 @@ class SlaEngine
                     $remindAt = $policy->reminder_hours ?? max($warnAt, 1);
 
                     if ($settings['warn_enabled'] && $hours >= $remindAt && $hours < $policy->threshold_hours && $this->once($policy, $item->id, 'reminder')) {
-                        foreach ($this->deciders($employee, $policy->workflow, $company->id) as $user) {
+                        foreach ($this->deciders($employee, $policy->workflow, $company->id, $item->id) as $user) {
                             $this->notify($user, 'Approval waiting: '.$def['label'], 'This has waited '.$hours.' hours. It escalates after '.$policy->threshold_hours.' hours.', url($def['url']));
                         }
                         $reminders++;
@@ -111,8 +111,13 @@ class SlaEngine
     }
 
     /** @return Collection<int, User> */
-    private function deciders(?Employee $employee, string $workflow, int $companyId)
+    private function deciders(?Employee $employee, string $workflow, int $companyId, int $subjectId)
     {
+        // Whoever has it now, whatever step it is at.
+        $routing = app(ApprovalRouting::class);
+        if (($current = $routing->current($workflow, $subjectId)) && ($people = $routing->deciders($current))->isNotEmpty()) {
+            return $people;
+        }
         if (! $employee) {
             return User::superAdmins($companyId);
         }

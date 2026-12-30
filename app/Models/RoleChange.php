@@ -33,6 +33,16 @@ class RoleChange extends Model
         return $this->belongsTo(User::class, 'decided_by');
     }
 
+    /** A setting as text: on / off, or how much a custom selection holds. */
+    public static function show(mixed $value): string
+    {
+        return match (true) {
+            is_bool($value) => $value ? 'on' : 'off',
+            is_array($value) => collect($value)->filter()->map(fn ($ids, $kind) => count($ids).' '.$kind)->implode(', ') ?: 'nothing selected',
+            default => (string) $value,
+        };
+    }
+
     /** @return array{added: array, removed: array, scopes: array, fields: array} what the change does */
     public function diff(): array
     {
@@ -41,7 +51,7 @@ class RoleChange extends Model
         $scopes = collect(($a['scopes'] ?? []) + ($b['scopes'] ?? []))->keys()
             ->filter(fn ($k) => ($a['scopes'][$k] ?? null) !== ($b['scopes'][$k] ?? null))
             ->mapWithKeys(fn ($k) => [$k => ['from' => $b['scopes'][$k] ?? null, 'to' => $a['scopes'][$k] ?? null]])->all();
-        $fields = collect(['name', 'description', 'rank', 'is_active', 'protect_delete'])
+        $fields = collect(['name', 'description', 'rank', 'is_active', 'protect_delete', 'custom_scope'])
             ->filter(fn ($k) => array_key_exists($k, $a) && ($a[$k] ?? null) !== ($b[$k] ?? null))
             ->mapWithKeys(fn ($k) => [$k => ['from' => $b[$k] ?? null, 'to' => $a[$k] ?? null]])->all();
 

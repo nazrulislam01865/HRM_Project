@@ -12,9 +12,14 @@ use App\Mail\DocumentAssigned;
 use App\Mail\EmployeeInvited;
 use App\Models\AuditLog;
 use App\Models\Company;
+use App\Models\Department;
+use App\Models\Employee;
 use App\Models\EmployeeDocument;
 use App\Models\HrDocument;
 use App\Models\ImportBatch;
+use App\Models\Position;
+use App\Models\Role;
+use App\Models\SentEmail;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Mail;
@@ -70,7 +75,7 @@ test('adding an employee can create a login and email the credentials', function
 
     Livewire::test(EmployeeForm::class)->set([
         'firstName' => 'New', 'lastName' => 'Hire', 'workPhone' => '+8801711111111', 'workEmail' => 'new.hire@example.com', 'departmentId' => $structure['department']->id,
-        'positionId' => $structure['position']->id, 'joinDate' => now()->addDay()->toDateString(), 'workCountry' => \App\Models\Employee::COUNTRIES[0],
+        'positionId' => $structure['position']->id, 'joinDate' => now()->addDay()->toDateString(), 'workCountry' => Employee::COUNTRIES[0],
         'officeCity' => 'Dhaka', 'createLogin' => true,
     ])->call('save')->assertHasNoErrors();
 
@@ -85,18 +90,18 @@ test('import previews errors and only imports valid rows', function () {
     test()->actingAs(makeUser($company, ['imports.manage']));
 
     $csv = "name,work_email,department,position,join_date,work_country,office_city,employment_type\n"
-        .'Good One,good@example.com,'.$s['department']->name.','.$s['position']->name.',2026-01-05,'.\App\Models\Employee::COUNTRIES[0].",Dhaka,".\App\Models\Employee::EMPLOYMENT_TYPES[0]."\n"
+        .'Good One,good@example.com,'.$s['department']->name.','.$s['position']->name.',2026-01-05,'.Employee::COUNTRIES[0].',Dhaka,'.Employee::EMPLOYMENT_TYPES[0]."\n"
         .'Bad One,not-an-email,Nowhere,Nothing,05/01/2026,Atlantis,,Weird'."\n";
     $file = UploadedFile::fake()->createWithContent('people.csv', $csv);
 
-    $c = Livewire::test(Imports::class)->set('file', $file)->call('upload')->assertHasNoErrors();
+    $c = Livewire::test(Imports::class)->set('file', $file)->call('readFile')->assertHasNoErrors();
     $batch = ImportBatch::first();
     expect($batch->valid_rows)->toBe(1)->and($batch->error_rows)->toBe(1);
-    expect(\App\Models\Employee::where('work_email', 'good@example.com')->exists())->toBeFalse(); // nothing saved yet
+    expect(Employee::where('work_email', 'good@example.com')->exists())->toBeFalse(); // nothing saved yet
 
     $c->call('confirm', $batch->id);
-    expect(\App\Models\Employee::where('work_email', 'good@example.com')->exists())->toBeTrue()
-        ->and(\App\Models\Employee::where('work_email', 'not-an-email')->exists())->toBeFalse()
+    expect(Employee::where('work_email', 'good@example.com')->exists())->toBeTrue()
+        ->and(Employee::where('work_email', 'not-an-email')->exists())->toBeFalse()
         ->and($batch->fresh()->status)->toBe('completed');
 });
 
@@ -142,8 +147,8 @@ test('audit log records actions, is company scoped and exports; reports export C
 
 function adminStructure(Company $company): array
 {
-    $dept = App\Models\Department::withoutGlobalScopes()->create(['company_id' => $company->id, 'name' => 'Ops']);
-    $pos = App\Models\Position::withoutGlobalScopes()->create(['company_id' => $company->id, 'department_id' => $dept->id, 'name' => 'Analyst']);
+    $dept = Department::withoutGlobalScopes()->create(['company_id' => $company->id, 'name' => 'Ops']);
+    $pos = Position::withoutGlobalScopes()->create(['company_id' => $company->id, 'department_id' => $dept->id, 'name' => 'Analyst']);
 
     return ['department' => $dept, 'position' => $pos];
 }
@@ -196,7 +201,7 @@ test('every outgoing email is recorded on the Sent emails screen', function () {
 
     $doc->assignTo($employee);
 
-    expect(\App\Models\SentEmail::count())->toBe(1);
+    expect(SentEmail::count())->toBe(1);
     test()->get('/sent-emails')->assertOk()->assertSee($employee->work_email)->assertSee('Please review and sign: Policy');
 });
 
@@ -209,8 +214,8 @@ test('production setup command creates a company, roles and an admin who has eve
     $user = User::where('email', 'hana@acme.test')->first();
     expect($user->role->name)->toBe('Super Admin')->and($user->isSuperAdmin())->toBeTrue()
         ->and($user->can('audit.view'))->toBeTrue()->and($user->can('roles.update'))->toBeTrue()->and($user->can('sent_emails.view'))->toBeTrue();
-    expect(\App\Models\Role::withoutGlobalScopes()->where('slug', 'admin')->value('rank'))->toBe(50)
-        ->and(\App\Models\Role::withoutGlobalScopes()->where('slug', 'employee')->value('permissions'))->toBe(['profile.update', 'directory.view', 'my_leave.view', 'my_leave.create']);
+    expect(Role::withoutGlobalScopes()->where('slug', 'admin')->value('rank'))->toBe(50)
+        ->and(Role::withoutGlobalScopes()->where('slug', 'employee')->value('permissions'))->toBe(['profile.update', 'directory.view', 'my_leave.view', 'my_leave.create', 'my_attendance.view', 'my_attendance.create']);
 
     test()->artisan('hrm:setup', ['--name' => 'Other', '--admin-name' => 'X', '--admin-email' => 'x@y.test'])->assertFailed();
 });

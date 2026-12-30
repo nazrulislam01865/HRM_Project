@@ -4,6 +4,8 @@ namespace App\Livewire\Leave;
 
 use App\Models\Employee;
 use App\Models\Holiday;
+use App\Services\Attendance\DayBuilder;
+use Illuminate\Database\Eloquent\Model;
 
 /** LA-02: holidays. Only published ones are left out of leave and of the approval clock. */
 class Holidays extends SetupPage
@@ -33,6 +35,19 @@ class Holidays extends SetupPage
             'city' => ['label' => 'City', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:100'], 'hint' => 'Empty: every city.'],
             'is_published' => ['label' => 'Published', 'type' => 'check', 'rules' => ['boolean']],
         ];
+    }
+
+    protected function isLive(Model|array $row): bool
+    {
+        return (bool) $row['is_published'];
+    }
+
+    /** A holiday added late also changes days that were already counted. */
+    protected function saved(Model $row): void
+    {
+        if ($row->date->lte(today()->addDay())) {
+            app(DayBuilder::class)->rebuild(Employee::whereNull('archived_at')->get(), $row->date->toDateString(), $row->date->toDateString());
+        }
     }
 
     protected function rows()

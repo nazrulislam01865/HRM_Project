@@ -41,6 +41,11 @@ class AssignmentRules extends SetupPage
         return 'The highest priority match wins. An empty condition matches everyone.';
     }
 
+    protected function isLive(Model|array $row): bool
+    {
+        return (bool) $row['is_active'];
+    }
+
     protected function fields(): array
     {
         $any = ['' => 'Any'];
@@ -60,7 +65,7 @@ class AssignmentRules extends SetupPage
 
     protected function check(array $data): array
     {
-        return $data['is_active'] && app(PlanResolver::class)->conflict($data, auth()->user()->company_id, $this->editingId)
+        return $data['is_active'] && app(PlanResolver::class)->conflict($data, auth()->user()->company_id, $this->editingId, $this->model())
             ? ['priority' => 'Another active rule with this priority can match the same person. Use a different priority.'] : [];
     }
 

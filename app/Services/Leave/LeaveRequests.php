@@ -10,6 +10,8 @@ use App\Models\LeaveRequest;
 use App\Models\LeaveRule;
 use App\Models\User;
 use App\Services\ApprovalRouting;
+use App\Services\Attendance\DayBuilder;
+use App\Services\Attendance\Periods;
 use App\Support\Access;
 use App\Support\LineManager;
 use Carbon\Carbon;
@@ -19,7 +21,7 @@ use Illuminate\Validation\ValidationException;
 /** Apply, withdraw, cancel and decide leave. Every balance movement goes through the ledger. */
 class LeaveRequests
 {
-    public function __construct(private DayCounter $counter, private PlanResolver $plans, private Ledger $ledger, private ApprovalRouting $routing, private Entitlements $entitlements) {}
+    public function __construct(private DayCounter $counter, private PlanResolver $plans, private Ledger $ledger, private ApprovalRouting $routing, private Entitlements $entitlements, private DayBuilder $attendance, private Periods $periods) {}
 
     /**
      * What a request would cost and why it cannot be sent, if it cannot.
@@ -96,6 +98,7 @@ class LeaveRequests
         return DB::transaction(function () use ($employee, $data) {
             // One submission per employee at a time, so two cannot spend the same days.
             Employee::withoutGlobalScopes()->whereKey($employee->id)->lockForUpdate()->first();
+            $this->periods->guard($employee->company_id, Carbon::parse($data['from']), Carbon::parse($data['to']));
             $p = $this->preview($employee, $data['type'], $data['from'], $data['to'], $data['half'], (bool) $data['path']);
             if ($p['errors']) {
                 throw ValidationException::withMessages(['form' => $p['errors']]);
@@ -106,10 +109,14 @@ class LeaveRequests
                 'reason' => $data['reason'], 'attachment_path' => $data['path'], 'attachment_name' => $data['file'], 'status' => 'pending', 'waiting_since' => now(),
             ]);
             $this->post($request, 'reserve', $p['days']);
-            if (! $this->routing->assign('leave_requests', $request->id, $employee)) {
+            $assignment = $this->routing->assign('leave_requests', $request->id, $employee);
+            if (! $assignment) {
                 throw ValidationException::withMessages(['form' => 'Nobody can approve this request yet. Ask HR to set your reporting manager.']);
             }
             $this->log('Leave requested', $request);
+            if ($assignment->status === 'approved') {
+                $this->decide($request->id, true, '', null);
+            }
 
             return $request;
         });
@@ -135,18 +142,35 @@ class LeaveRequests
             $rule = LeaveRule::withoutGlobalScopes()->where(['leave_plan_id' => $request->leave_plan_id, 'leave_type_id' => $request->leave_type_id])->first();
             abort_if($rule && ! $rule->cancellable, 409, 'This leave type cannot be cancelled after approval.');
             $request->update(['status' => 'cancel_pending', 'waiting_since' => now()]);
-            abort_unless((bool) $this->routing->assign('leave_requests', $request->id, $request->employee), 409, 'Nobody can approve this yet.');
+            $assignment = $this->routing->assign('leave_requests', $request->id, $request->employee);
+            abort_unless($assignment !== null, 409, 'Nobody can approve this yet.');
             $this->log('Leave cancellation requested', $request);
+            if ($assignment->status === 'approved') {
+                $this->decide($request->id, true, '', null);
+            }
         });
     }
 
-    public function decide(int $id, bool $approve, string $note, User $by): void
+    /**
+     * Decide the current step. The leave itself is decided at the last step, or at any step that rejects it.
+     * Without $by the workflow needs no approval; $final is an override that skips the steps left.
+     */
+    public function decide(int $id, bool $approve, string $note, ?User $by, bool $final = false): void
     {
-        DB::transaction(function () use ($id, $approve, $note, $by) {
+        DB::transaction(function () use ($id, $approve, $note, $by, $final) {
             $request = $this->locked($id);
             abort_unless(in_array($request->status, ['pending', 'cancel_pending'], true), 409, 'This request was already decided.');
-            abort_if($request->employee->user_id === $by->id, 403, 'Nobody decides their own request.');
+            abort_if($by && $request->employee->user_id === $by->id, 403, 'Nobody decides their own request.');
+            if ($by) {
+                $this->routing->authorize('leave_requests', $id, $by, $final);
+            }
+            if ($approve && $this->routing->advance('leave_requests', $id, $by, $note, $final)) {
+                return;
+            }
             $cancel = $request->status === 'cancel_pending';
+            if ($approve) {
+                $this->periods->guard($request->company_id, $request->start_date, $request->end_date);
+            }
             if ($cancel) {
                 $request->status = $approve ? 'cancelled' : 'approved';
                 if ($approve) {
@@ -159,25 +183,28 @@ class LeaveRequests
                     $this->post($request, 'use', $request->days);
                 }
             }
-            $request->fill(['decided_by' => $by->id, 'decided_at' => now(), 'decision_note' => $note ?: null])->save();
-            $this->routing->settle('leave_requests', $id, $approve ? 'approved' : 'rejected', $by);
+            $request->fill(['decided_by' => $by?->id, 'decided_at' => now(), 'decision_note' => $note ?: null])->save();
+            $this->routing->settle('leave_requests', $id, $approve ? 'approved' : 'rejected', $by, $note);
             $this->log(($cancel ? 'Leave cancellation ' : 'Leave ').($approve ? 'approved' : 'rejected'), $request);
             $this->entitlements->syncStatuses($request->employee);
+            // Days already counted as absent become leave.
+            $this->attendance->rebuild(collect([$request->employee]), $request->start_date->toDateString(), $request->end_date->toDateString());
             $this->tell($request, $cancel, $approve, $by);
         });
     }
 
-    /** Medical evidence: the employee, whoever may decide it, and HR. */
+    /** Medical evidence: the employee, whoever may decide it now, and roles with "Medical evidence" in their field access. */
     public function maySeeEvidence(User $user, LeaveRequest $request): bool
     {
         if ($request->company_id !== $user->company_id) {
             return false;
         }
-        if ($request->employee->user_id === $user->id || ($user->can('leave_setup.update') && Access::reaches($user, $request->employee, 'leave_requests'))) {
+        if (Access::seesFields($user, $request->employee, 'medical')) {
             return true;
         }
+        $assignment = $this->assignment($request);
 
-        return $this->assignment($request)?->approver_id === $user->id;
+        return $assignment !== null && ($assignment->approver_id === $user->id || $this->routing->canDecide($user, $assignment));
     }
 
     public function assignment(LeaveRequest $request): ?ApprovalAssignment
@@ -195,20 +222,36 @@ class LeaveRequests
         $this->ledger->post($request->employee, $request->leave_type_id, $request->start_date->year, $kind, $days, ['leave_request_id' => $request->id]);
     }
 
-    private function tell(LeaveRequest $request, bool $cancel, bool $approve, User $by): void
+    private function tell(LeaveRequest $request, bool $cancel, bool $approve, ?User $by): void
     {
         $employee = $request->employee;
         $when = $request->start_date->format('d M').' to '.$request->end_date->format('d M Y');
         $title = ($cancel ? 'Leave cancellation ' : 'Leave ').($approve ? 'approved' : 'rejected');
         Notify::employee($employee, $title, "$when. ".($request->decision_note ?? ''), route('leave.mine'));
-        if (LineManager::of($employee, 'leave_requests')?->id !== $by->id) {
+        if (LineManager::of($employee, 'leave_requests')?->id !== $by?->id) {
             LineManager::inform($employee, 'leave_requests', $title.': '.$employee->display_name, $when, route('leave.requests'));
         }
-        // An approver going on leave with nobody covering is told to set a delegate.
-        $user = $employee->user_id ? User::find($employee->user_id) : null;
-        if ($approve && ! $cancel && $user?->can('leave_requests.approve') && ! $user->isSuperAdmin()
-            && ! ApprovalDelegation::withoutGlobalScopes()->where('approver_id', $user->id)->where('is_active', true)
-                ->whereDate('starts_on', '<=', $request->start_date)->whereDate('ends_on', '>=', $request->end_date)->exists()) {
+        $this->arrangeCover($request, $when, $approve, $cancel);
+    }
+
+    /** The delegate of an approver going on leave is told; an approver with nobody covering is asked to set a delegate. */
+    private function arrangeCover(LeaveRequest $request, string $when, bool $approve, bool $cancel): void
+    {
+        $user = $request->employee->user_id ? User::find($request->employee->user_id) : null;
+        if (! $approve || ! $user) {
+            return;
+        }
+        // People this leave gives (or, when cancelled, no longer gives) approval rights to.
+        User::$accessVersion++;
+        $rules = ApprovalDelegation::withoutGlobalScopes()->where('approver_id', $user->id)->where('is_active', true)->get();
+        if (! $request->half_day) {
+            foreach ($rules->where('sync_leave', true)->where('notify', true) as $rule) {
+                Notify::user($rule->delegate_id, $cancel ? 'Cover no longer needed' : 'You are covering for '.$user->name,
+                    $cancel ? "{$user->name} cancelled their leave of $when." : "Their approvals come to you while they are on leave, $when.", route('approvals'));
+            }
+        }
+        if (! $cancel && ! $user->isSuperAdmin() && $user->can('leave_requests.approve')
+            && ! $rules->contains(fn ($d) => ($d->sync_leave && ! $request->half_day) || ($d->ends_on?->gte($request->end_date) && $d->starts_on->lte($request->start_date)))) {
             Notify::user($user->id, 'Arrange cover for your approvals', "You are away $when and have no delegate. Ask HR to set one.", route('notifications'));
         }
     }

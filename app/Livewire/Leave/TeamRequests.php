@@ -2,13 +2,20 @@
 
 namespace App\Livewire\Leave;
 
+use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
+use App\Models\User;
 use App\Services\ApprovalRouting;
 use App\Services\Leave\LeaveRequests;
 use App\Support\Access;
+use App\Support\Csv;
+use App\Support\RequiresPermission;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Livewire\Attributes\Url;
 use Livewire\Component;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /** LA-10: requests of the people in reach. Only the assigned approver gets the buttons. */
 class TeamRequests extends Component
@@ -36,18 +43,35 @@ class TeamRequests extends Component
         session()->flash('status', $approve ? 'Approved.' : 'Rejected.');
     }
 
-    public function render()
+    /** Requests of the people $user can see, waiting ones first, so they are never cut off by a limit. */
+    private function requests(User $user, Collection $mine): Builder
     {
-        $user = auth()->user();
         $ids = Access::limit(Employee::query(), $user, 'leave_requests')->pluck('id')->diff(Employee::where('user_id', $user->id)->pluck('id'));
-        $mine = app(ApprovalRouting::class)->waitingFor($user)->where('workflow', 'leave_requests')->pluck('subject_id');
-        $requests = LeaveRequest::with('type', 'employee')
+
+        return LeaveRequest::with('type', 'employee.department')
             ->where(fn ($q) => $q->whereIn('employee_id', $ids)->orWhereIn('id', $mine))
             ->when($this->status === 'pending', fn ($q) => $q->whereIn('status', ['pending', 'cancel_pending']))
             ->when(! in_array($this->status, ['pending', 'all'], true), fn ($q) => $q->where('status', $this->status))
-            // Waiting requests first, so they are never cut off by the limit.
             ->orderByRaw("case when status in ('pending', 'cancel_pending') then 0 else 1 end")
-            ->latest('start_date')->limit(200)->get();
+            ->latest('start_date');
+    }
+
+    /** The list as filtered, without the reasons: those can be private. */
+    #[RequiresPermission('leave_requests.export')]
+    public function export(): StreamedResponse
+    {
+        $rows = $this->requests(auth()->user(), collect())->get()->map(fn (LeaveRequest $r) => [$r->employee->employee_code, $r->employee->display_name, $r->employee->department?->name,
+            $r->type->name, $r->start_date->toDateString(), $r->end_date->toDateString(), $r->days, LeaveRequest::STATUSES[$r->status], $r->created_at->toDateString(), $r->decided_at?->toDateString()]);
+        AuditLog::record('Leave requests exported', 'Report', 'Leave requests', ['rows' => $rows->count(), 'status' => $this->status]);
+
+        return Csv::download('leave-requests', ['ID', 'Name', 'Department', 'Leave type', 'From', 'To', 'Days', 'Status', 'Sent', 'Decided'], $rows);
+    }
+
+    public function render()
+    {
+        $user = auth()->user();
+        $mine = app(ApprovalRouting::class)->waitingFor($user)->where('workflow', 'leave_requests')->pluck('subject_id');
+        $requests = $this->requests($user, $mine)->limit(200)->get();
         $service = app(LeaveRequests::class);
 
         return view('livewire.leave.team-requests', [

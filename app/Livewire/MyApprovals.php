@@ -7,8 +7,8 @@ use App\Models\ProfileChangeRequest;
 use App\Models\RoleChange;
 use App\Models\UserRole;
 use App\Services\AccessApprovals;
+use App\Services\ApprovalDecision;
 use App\Services\ApprovalRouting;
-use App\Services\ProfileChangeDecision;
 use Livewire\Component;
 
 /**
@@ -23,7 +23,9 @@ class MyApprovals extends Component
 
     public function approve(int $id): void
     {
-        $this->decideSubject($this->mine($id), 'approved', '');
+        app(ApprovalDecision::class)->decide($this->mine($id), true, trim($this->comment['a'.$id] ?? ''), auth()->user());
+        unset($this->comment['a'.$id]);
+        $this->resetErrorBag();
         session()->flash('status', 'Approved. The employee has been told.');
     }
 
@@ -36,8 +38,9 @@ class MyApprovals extends Component
 
             return;
         }
-        $this->decideSubject($a, 'rejected', $comment);
+        app(ApprovalDecision::class)->decide($a, false, $comment, auth()->user());
         unset($this->comment['a'.$id]);
+        $this->resetErrorBag();
         session()->flash('status', 'Rejected. The employee has been told why.');
     }
 
@@ -70,19 +73,20 @@ class MyApprovals extends Component
         return $a;
     }
 
-    private function decideSubject(ApprovalAssignment $a, string $decision, string $comment): void
+    /** Ask the employee something before deciding. The request stays here. */
+    public function askInfo(int $id): void
     {
-        if ($a->workflow === 'profile_changes') {
-            $request = ProfileChangeRequest::withoutGlobalScopes()->findOrFail($a->subject_id);
-            $keys = collect($request->changes)->where('decision', 'pending')->pluck('key')->all();
-            abort_if($keys === [], 409, 'This request was already decided.');
-            app(ProfileChangeDecision::class)->decide($request, $decision, $keys, $comment, auth()->user());
+        $a = $this->mine($id);
+        $question = trim($this->comment['a'.$id] ?? '');
+        if ($question === '' || mb_strlen($question) > 1000) {
+            $this->addError("comment.a$id", 'Write your question first (at most 1000 characters).');
 
             return;
         }
-        if ($handler = config("approvals.workflows.{$a->workflow}.handler")) {
-            app($handler)->decide($a->subject_id, $decision === 'approved', $comment, auth()->user());
-        }
+        app(ApprovalRouting::class)->askInfo($a, $question, auth()->user());
+        unset($this->comment['a'.$id]);
+        $this->resetErrorBag();
+        session()->flash('status', 'Question sent. You will be told when they answer.');
     }
 
     public function render()
@@ -105,6 +109,7 @@ class MyApprovals extends Component
 
         return view('livewire.my-approvals', [
             'approvals' => $approvals,
+            'trails' => $approvals->mapWithKeys(fn ($a) => [$a->id => app(ApprovalRouting::class)->trail($a->workflow, $a->subject_id)->where('status', 'approved')]),
             'requests' => $requests,
             'cards' => $cards,
             'roleRequests' => $roleRequests,

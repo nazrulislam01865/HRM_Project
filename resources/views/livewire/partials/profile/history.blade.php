@@ -9,7 +9,7 @@
                 <tr>
                     <td class="td whitespace-nowrap">{{ $request->created_at->format('j M Y') }}</td>
                     <td class="td">{{ $request->reason }}</td>
-                    <td class="td">@foreach ($request->changes as $c)<p>{{ $c['label'] }}: {{ $c['current'] ?: '—' }} → {{ $c['requested'] ?: '—' }} <span class="text-xs text-slate-500">({{ $c['decision'] }})</span></p>@endforeach</td>
+                    <td class="td">@foreach ($request->changes as $c)@php $open = \App\Support\Access::seesChange(auth()->user(), $employee, $c['key']); @endphp<p>{{ $c['label'] }}: @if ($open){{ $c['current'] ?: '—' }} → {{ $c['requested'] ?: '—' }}@else<span class="text-slate-400">Hidden</span>@endif <span class="text-xs text-slate-500">({{ $c['decision'] }})</span></p>@endforeach</td>
                     <td class="td"><span class="capitalize">{{ $request->status }}</span>@if ($request->follow_up && ! in_array($request->follow_up, \App\Models\ProfileChangeRequest::UNRESOLVED, true))<span class="block text-xs text-slate-500">{{ ['fixed' => 'Sent again', 'kept' => 'Kept as it was', 'overturned' => 'Approved on second review', 'upheld' => 'Rejection kept on second review'][$request->follow_up] ?? '' }}</span>@endif</td>
                 </tr>
             @empty

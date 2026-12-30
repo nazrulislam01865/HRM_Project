@@ -4,6 +4,9 @@ namespace App\Livewire\Concerns;
 
 use App\Models\DocumentCategory;
 use App\Models\Employee;
+use App\Models\EmployeeDocument;
+use App\Support\Access;
+use Livewire\Attributes\Url;
 
 /**
  * Shared by View Profile and Edit Profile: the header card, the HR Documents
@@ -12,7 +15,7 @@ use App\Models\Employee;
 trait ProfilePage
 {
     /** HR Documents tab filter: all | action | signed | onboarding | career */
-    #[\Livewire\Attributes\Url(as: 'docs', except: 'all')]
+    #[Url(as: 'docs', except: 'all')]
     public string $docFilter = 'all';
 
     /** @return array<string, mixed> */
@@ -22,8 +25,9 @@ trait ProfilePage
 
         // Signing is on the Review & Sign screen; this tab lists them (newest first, anything waiting on top).
         // HR also sees what is not sent yet (drafts and documents waiting for the profile); the employee never does.
-        $hrView = $employee->user_id !== auth()->id() && auth()->user()->can('tracking.view');
-        $all = ($hrView ? \App\Models\EmployeeDocument::where('employee_id', $employee->id)->whereIn('status', ['sent', 'draft', 'scheduled']) : $employee->documents())
+        $mayOpen = Access::seesHrDocuments(auth()->user(), $employee);
+        $hrView = $employee->user_id !== auth()->id() && auth()->user()->can('tracking.update') && $mayOpen;
+        $all = ($hrView ? EmployeeDocument::where('employee_id', $employee->id)->whereIn('status', ['sent', 'draft', 'scheduled']) : $employee->documents())
             ->with('template')->orderByDesc('assigned_at')->get()
             ->sortBy(fn ($d) => $d->needsAction() ? 0 : 1)->values();
         $stages = $all->map->stage()->unique();
@@ -47,6 +51,7 @@ trait ProfilePage
             'documents' => $all->filter(fn ($d) => $match($d, $this->docFilter))->values(),
             'docFilters' => $filters,
             'docCounts' => collect($filters)->map(fn ($label, $key) => $all->filter(fn ($d) => $match($d, $key))->count())->all(),
+            'mayOpenDocs' => $mayOpen,
             'hasCareer' => $stages->contains('career'),
             'requests' => $requests,
             'awaitingHr' => $requests->contains('status', 'pending'),

@@ -41,6 +41,7 @@
             ['label' => 'Workspace', 'icon' => 'home', 'items' => [
                 ['Role dashboard', 'dashboard', ''],
                 ['My approvals', 'approvals', ''],
+                ['My requests', 'my-requests', ''],
                 ['Notifications', 'notifications', ''],
                 ['My profile', 'my-profile', ''],
                 ['Account and security', 'account', ''],
@@ -77,6 +78,24 @@
                 ['Plan rules', 'leave.plan-rules', 'leave_setup.view', 'Setup'],
                 ['Assignment rules', 'leave.assignment', 'leave_setup.view', 'Setup'],
             ]],
+            ['label' => 'Attendance', 'icon' => 'users', 'items' => [
+                ['Check in and out', 'attendance.today', 'my_attendance.view'],
+                ['My attendance history', 'attendance.history', 'my_attendance.view'],
+                ['Work from home', 'attendance.wfh', 'my_attendance.view'],
+                ['Attendance dashboard', 'attendance.dashboard', 'attendance_records.view'],
+                ['Attendance corrections', 'attendance.corrections', 'attendance_corrections.view'],
+                ['Work from home requests', 'attendance.wfh-requests', 'wfh_requests.view'],
+                ['Violations and adjustments', 'attendance.violations', 'attendance_violations.view', 'Month end'],
+                ['Monthly closing', 'attendance.closing', 'attendance_closing.view', 'Month end'],
+                ['Payroll handoff', 'attendance.payroll', 'payroll_handoff.view', 'Month end'],
+                ['Leave and attendance reports', 'attendance.reports', 'attendance_records.view', 'Month end'],
+                ['Import terminal punches', 'attendance.import', 'attendance_imports.view', 'Setup'],
+                ['Attendance policies', 'attendance.policies', 'attendance_setup.view', 'Setup'],
+                ['Attendance assignment', 'attendance.assignment', 'attendance_setup.view', 'Setup'],
+                ['Attendance locations', 'attendance.locations', 'attendance_setup.view', 'Setup'],
+                ['Attendance terminals', 'attendance.terminals', 'attendance_setup.view', 'Setup'],
+                ['Terminal IDs', 'attendance.terminal-ids', 'attendance_setup.view', 'Setup'],
+            ]],
             ['label' => 'Master Data Setup', 'icon' => 'data', 'items' => [
                 ['Departments & positions', 'master-data', 'org_structure.view'],
                 ['Department heads (HOD)', 'departments', 'org_structure.view'],
@@ -90,7 +109,8 @@
                 ['Category / Type', 'document-types', 'document_types.view', 'Document'],
             ]],
             ['label' => 'Approval Workflows', 'icon' => 'shield', 'items' => [
-                ['Approver rules', 'approval-rules', 'approval_rules.view'],
+                ['Approval monitoring', 'approval-monitoring', 'approval_monitoring.view'],
+                ['Approval workflows', 'approval-rules', 'approval_rules.view'],
                 ['Approval delegation', 'delegations', 'delegations.view'],
                 ['SLA & escalation', 'sla', 'sla.view'],
             ]],
@@ -101,6 +121,7 @@
                 ['User role assignment', 'users', 'users.view'],
                 ['Role management', 'roles', 'roles.view', 'also' => ['roles.permissions']],
                 ['Access approvals', 'access-approvals', 'access.approve'],
+                ['Access preview', 'access-preview', 'roles.view'],
                 ['Audit log', 'audit', 'audit.view'],
                 ['Sent emails', 'sent-emails', 'sent_emails.view'],
                 ['Translations', 'translation-engine.index', 'translations.update'],
@@ -299,7 +320,10 @@
                     <svg x-show="t.type === 'warning' || t.type === 'info'" class="h-5 w-5" :class="t.type === 'warning' ? 'text-amber-600' : 'text-[var(--brand)]'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.01"/></svg>
                 </span>
                 <div class="min-w-0 flex-1">
-                    <p class="text-sm font-semibold text-slate-900" x-text="t.title"></p>
+                    <p class="flex justify-between gap-2 text-sm font-semibold text-slate-900">
+                        <span x-text="t.title"></span>
+                        <span x-show="t.type === 'loading' && t.progress !== null" class="tabular-nums text-[var(--brand)]" x-text="t.progress + '%'"></span>
+                    </p>
                     <p x-show="t.message" class="mt-0.5 break-words text-xs text-slate-600" x-text="t.message"></p>
                 </div>
                 <button type="button" @click="$store.toasts.close(t.id)" class="-mr-1 -mt-1 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Dismiss">

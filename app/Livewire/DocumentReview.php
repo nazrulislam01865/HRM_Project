@@ -6,6 +6,7 @@ use App\Models\AuditLog;
 use App\Models\DocumentMessage;
 use App\Models\EmployeeDocument;
 use App\Services\DocumentService;
+use App\Support\Access;
 use App\Support\BackLink;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Url;
@@ -36,7 +37,7 @@ class DocumentReview extends Component
     {
         abort_unless($employeeDocument->status === 'sent' || auth()->user()->can('tracking.view'), 404);
         $employee = $employeeDocument->employee;
-        abort_unless($this->isOwner($employeeDocument) || auth()->user()->can('view', $employee) || auth()->user()->can('tracking.view'), 403);
+        abort_unless(Access::seesHrDocuments(auth()->user(), $employee), 403);
 
         $this->document = $employeeDocument;
         if ($this->isOwner($employeeDocument) && ! $employeeDocument->viewed_at) {

@@ -116,24 +116,89 @@ class Access
 
     /**
      * Limit an employee query to the records $user may reach on a scoped branch.
-     * Own = their own record, team = people who report to them, department = their department.
+     * Every role that opens the branch adds its own reach (own, team, department, branch, custom, all);
+     * they are added together, so a second role never narrows the first. Their own record is always included.
+     * With $also, only roles that hold that key as well count.
      */
-    public static function limit(Builder $query, User $user, string $branch): Builder
+    public static function limit(Builder $query, User $user, string $branch, ?string $also = null): Builder
     {
-        $scope = $user->scopeFor($branch);
-        if ($scope === 'all') {
+        $reaches = $user->reaches($branch, $also);
+        if (collect($reaches)->contains('scope', 'all')) {
             return $query;
         }
-        $me = Employee::where('user_id', $user->id)->first();
-        if (! $me) {
-            return $query->whereRaw('1 = 0');
-        }
 
-        return match ($scope) {
-            'team' => $query->where(fn ($q) => $q->where('reporting_manager_id', $me->id)->orWhere('id', $me->id)->orWhereIn('department_id', self::departmentIds($user) ?: [0])),
-            'department' => $query->where(fn ($q) => $q->where('id', $me->id)->orWhereIn('department_id', array_values(array_filter([$me->department_id, ...self::departmentIds($user)])) ?: [0])),
-            default => $query->where('id', $me->id),
+        return $query->where(function (Builder $q) use ($user, $reaches) {
+            $q->where('employees.user_id', $user->id);
+            foreach ($reaches as $reach) {
+                $q->orWhere(fn (Builder $w) => self::within($w, $reach));
+            }
+        });
+    }
+
+    /**
+     * One reach as a condition on employees, seen from the person it belongs to (the approver, for a delegate).
+     *
+     * @param  array{scope: string, as: User, custom: array<string, array>}  $reach
+     */
+    private static function within(Builder $query, array $reach): void
+    {
+        $me = Employee::where('user_id', $reach['as']->id)->first();
+        match ($reach['scope']) {
+            'team' => $query->whereIn('employees.department_id', self::departmentIds($reach['as']) ?: [0])
+                ->when($me, fn ($q) => $q->orWhere('employees.reporting_manager_id', $me->id)),
+            'department' => $query->whereIn('employees.department_id', array_values(array_filter([$me?->department_id, ...self::departmentIds($reach['as'])])) ?: [0]),
+            'branch' => $me?->office_city
+                ? $query->where('employees.work_country', $me->work_country)->where('employees.office_city', $me->office_city)
+                : $query->whereRaw('1 = 0'),
+            'custom' => $query->whereIn('employees.department_id', $reach['custom']['departments'] ?? [])
+                ->orWhereIn('employees.office_city', $reach['custom']['offices'] ?? [])
+                ->orWhereIn('employees.id', $reach['custom']['employees'] ?? []),
+            default => $query->whereRaw('1 = 0'),
         };
+    }
+
+    /** May $user see this group of fields (config 'field_access') on this employee? Always on their own record. */
+    public static function seesFields(User $user, Employee $employee, string $group): bool
+    {
+        if ($employee->user_id === $user->id) {
+            return true;
+        }
+        $key = $group === 'identity' ? 'employee_profiles.sensitive' : 'field_access.'.$group;
+
+        return $user->hasPermission('employee_profiles.view') && $user->hasPermission($key) && self::reaches($user, $employee, 'employee_profiles', $key);
+    }
+
+    /**
+     * May $user see the values of a change request item? Whoever decides profile changes must see what they decide,
+     * except the NID or passport, which always needs its own permission.
+     */
+    public static function seesChange(User $user, Employee $employee, string $key): bool
+    {
+        $group = self::fieldGroup($key);
+
+        return $group === null || self::seesFields($user, $employee, $group)
+            || ($group !== 'identity' && $user->can('review', $employee));
+    }
+
+    /** The field group a profile field, section or change request item belongs to; null = basic, always shown. */
+    public static function fieldGroup(string $key): ?string
+    {
+        return match (true) {
+            $key === 'id_document' => 'identity',
+            $key === 'attachments' => 'documents',
+            in_array($key, ['education', 'employment'], true) => 'employment',
+            in_array($key, ['full_legal_name', 'preferred_name'], true) => null,
+            str_starts_with($key, 'emergency_') => 'emergency',
+            in_array($key, ['personal_email', 'personal_phone', 'whatsapp', 'alt_phone'], true), str_starts_with($key, 'present_'), str_starts_with($key, 'perm_') => 'contact',
+            default => 'employment',
+        };
+    }
+
+    /** May $user open documents HR sent to this employee? Their own, with "Signed HR documents", or as HR handling them. */
+    public static function seesHrDocuments(User $user, Employee $employee): bool
+    {
+        return self::seesFields($user, $employee, 'signed_docs')
+            || ($user->hasPermission('tracking.update') && self::reaches($user, $employee, 'tracking', 'tracking.update'));
     }
 
     /**
@@ -147,7 +212,7 @@ class Access
         $employee = Employee::where('user_id', $user->id)->first(['id', 'department_id']);
         $me = $employee?->id;
         // A manager (a role that sees its team) leads their own department as well.
-        $own = $employee?->department_id && $user->hasPermission('employee_profiles.view') && in_array($user->scopeFor('employee_profiles'), ['team', 'department'], true)
+        $own = $employee?->department_id && collect($user->reaches('employee_profiles'))->contains(fn ($r) => $r['as']->id === $user->id && in_array($r['scope'], ['team', 'department'], true))
             ? [$employee->department_id] : [];
         $led = $me ? Department::withoutGlobalScopes()->where('company_id', $user->company_id)->where(fn ($q) => $q->where('head_id', $me)->orWhere('backup_head_id', $me))->pluck('id')->all() : [];
         $given = UserRole::withoutGlobalScopes()->where('user_id', $user->id)->whereNotNull('department_id')
@@ -203,13 +268,12 @@ class Access
     }
 
     /** Is this employee inside $user's reach on a scoped branch? */
-    public static function reaches(User $user, Employee $employee, string $branch): bool
+    public static function reaches(User $user, Employee $employee, string $branch, ?string $also = null): bool
     {
-        $scope = $user->scopeFor($branch);
-        if ($scope === 'all') {
+        if (collect($user->reaches($branch, $also))->contains('scope', 'all')) {
             return true;
         }
 
-        return self::limit(Employee::query()->whereKey($employee->id), $user, $branch)->exists();
+        return self::limit(Employee::withoutGlobalScopes()->whereKey($employee->id), $user, $branch, $also)->exists();
     }
 }

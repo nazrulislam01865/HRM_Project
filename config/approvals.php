@@ -1,9 +1,13 @@
 <?php
 
+use App\Models\AttendanceCorrection;
 use App\Models\BalanceAdjustment;
 use App\Models\LeaveRequest;
 use App\Models\ProfileChangeRequest;
 use App\Models\UserRole;
+use App\Models\WfhRequest;
+use App\Services\Attendance\Corrections;
+use App\Services\Attendance\WfhRequests;
 use App\Services\Leave\BalanceAdjustmentHandler;
 use App\Services\Leave\LeaveRequestHandler;
 
@@ -24,20 +28,28 @@ return [
             'model' => ProfileChangeRequest::class,
             'pending' => ['status' => 'pending'],
             'auto_reject' => true,
+            'own' => true,
+            'super_admin_for_heads' => true,
+            'case_fields' => ['department', 'employment_type'],
             'employee_column' => 'employee_id',
             'url' => '/profile-changes',
         ],
-        // 'default_type' is who decides until an approver rule is saved; 'hr_key' marks the HR pool;
-        // 'super_admin_for' sends a requester who holds that permission to a Super Admin; 'handler' applies the decision.
+        // 'default_steps' and 'default_cases' decide until a workflow is saved (one step to HR when left out);
+        // 'hr_key' narrows the HR pool to approvers who also hold that permission; 'handler' applies the decision;
+        // 'super_admin_for_heads': a Department Head's own request goes to a Super Admin, as an HR approver's always does;
+        // 'case_fields' are the facts a special case can look at; 'maker' is the column of the person who asked, who never
+        // decides it; 'own' = the employee sends it and follows it under My requests; 'always' = can never be skipped.
         'leave_requests' => [
             'label' => 'Leave requests',
             'module' => 'Leave',
             'keys' => ['leave_requests.view', 'leave_requests.approve'],
             'delegable' => true,
-            'default_type' => 'reporting_manager',
-            'default_fallback' => 'hr_representative',
+            'default_steps' => [['type' => 'reporting_manager', 'fallback_type' => 'hr_representative'], ['type' => 'hr_representative']],
+            'default_cases' => [['name' => 'Cancelling approved leave', 'field' => 'cancellation', 'value' => 'yes', 'steps' => [['type' => 'reporting_manager', 'fallback_type' => 'hr_representative']]]],
             'hr_key' => 'leave_setup.update',
-            'super_admin_for' => 'leave_setup.update',
+            'own' => true,
+            'super_admin_for_heads' => true,
+            'case_fields' => ['days', 'leave_type', 'cancellation', 'department', 'employment_type'],
             'handler' => LeaveRequestHandler::class,
             'model' => LeaveRequest::class,
             'pending' => ['status' => ['pending', 'cancel_pending']],
@@ -50,9 +62,44 @@ return [
             'module' => 'Leave',
             'keys' => ['balance_adjustments.view', 'balance_adjustments.approve'],
             'delegable' => false,
-            'super_admin_only' => true,
+            'hr_key' => 'balance_adjustments.approve',
+            'maker' => 'maker_id',
+            'always' => true,
+            'case_fields' => ['days', 'leave_type', 'department', 'employment_type'],
             'handler' => BalanceAdjustmentHandler::class,
             'model' => BalanceAdjustment::class,
+            'pending' => ['status' => 'pending'],
+            'employee_column' => 'employee_id',
+            'url' => '/approvals',
+        ],
+        'attendance_corrections' => [
+            'label' => 'Attendance corrections',
+            'module' => 'Attendance',
+            'keys' => ['attendance_corrections.view', 'attendance_corrections.approve'],
+            'delegable' => true,
+            'default_steps' => [['type' => 'reporting_manager', 'fallback_type' => 'hr_representative']],
+            'hr_key' => 'attendance_setup.update',
+            'own' => true,
+            'super_admin_for_heads' => true,
+            'case_fields' => ['department', 'employment_type'],
+            'handler' => Corrections::class,
+            'model' => AttendanceCorrection::class,
+            'pending' => ['status' => 'pending'],
+            'employee_column' => 'employee_id',
+            'url' => '/approvals',
+        ],
+        'wfh_requests' => [
+            'label' => 'Work from home requests',
+            'module' => 'Attendance',
+            'keys' => ['wfh_requests.view', 'wfh_requests.approve'],
+            'delegable' => true,
+            'default_steps' => [['type' => 'reporting_manager', 'fallback_type' => 'hr_representative']],
+            'hr_key' => 'attendance_setup.update',
+            'own' => true,
+            'super_admin_for_heads' => true,
+            'case_fields' => ['days', 'department', 'employment_type'],
+            'handler' => WfhRequests::class,
+            'model' => WfhRequest::class,
             'pending' => ['status' => 'pending'],
             'employee_column' => 'employee_id',
             'url' => '/approvals',
@@ -62,6 +109,7 @@ return [
             'module' => 'Access control',
             'keys' => [],
             'delegable' => false,
+            'super_admin_only' => true,
             'model' => UserRole::class,
             'pending' => ['status' => 'pending'],
             'employee_column' => null,
@@ -77,6 +125,18 @@ return [
         'specific_employee' => 'Specific Employee',
         'system_role' => 'System Role',
         'hr_representative' => 'HR Representative',
+        'super_admin' => 'Super Admin',
+    ],
+
+    'max_steps' => 5,
+
+    // What a special case can look at.
+    'case_fields' => [
+        'days' => 'Number of days is more than',
+        'leave_type' => 'Leave type is',
+        'cancellation' => 'It cancels approved leave',
+        'department' => 'Department is',
+        'employment_type' => 'Employment type is',
     ],
 
     // Where an overdue item goes. hr = everyone who holds the approve permission for that workflow.

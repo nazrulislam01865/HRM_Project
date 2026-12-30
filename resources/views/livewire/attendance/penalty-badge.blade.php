@@ -1,0 +1,1 @@
+<span @class(['badge', 'bg-amber-100 text-amber-800' => $status === 'pending', 'bg-red-100 text-red-800' => $status === 'approved', 'bg-slate-100 text-slate-600' => in_array($status, ['rejected', 'reversed'])])>{{ \App\Models\AttendanceViolation::STATUSES[$status] }}</span>

@@ -72,7 +72,7 @@
                                 <div><p class="font-medium text-slate-800">Data scope</p><ul class="mt-1 space-y-0.5">@foreach ($d['scopes'] as $b => $s)<li>{{ $branches[$b]['label'] ?? $b }}: {{ $scopeLabels[$s['from']] ?? '—' }} → {{ $scopeLabels[$s['to']] ?? '—' }}</li>@endforeach</ul></div>
                             @endif
                             @if ($d['fields'])
-                                <div><p class="font-medium text-slate-800">Settings</p><ul class="mt-1 space-y-0.5">@foreach ($d['fields'] as $f => $v)<li>{{ str_replace('_', ' ', $f) }}: {{ is_bool($v['from']) ? ($v['from'] ? 'on' : 'off') : ($v['from'] ?? '—') }} → {{ is_bool($v['to']) ? ($v['to'] ? 'on' : 'off') : ($v['to'] ?? '—') }}</li>@endforeach</ul></div>
+                                <div><p class="font-medium text-slate-800">Settings</p><ul class="mt-1 space-y-0.5">@foreach ($d['fields'] as $f => $v)<li>{{ str_replace('_', ' ', $f) }}: {{ \App\Models\RoleChange::show($v['from']) ?: '—' }} → {{ \App\Models\RoleChange::show($v['to']) ?: '—' }}</li>@endforeach</ul></div>
                             @endif
                         </div>
                         <div class="w-full shrink-0 space-y-2 lg:w-80">

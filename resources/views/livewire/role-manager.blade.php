@@ -32,7 +32,7 @@
 
     @if ($mode === 'compare')
         {{-- Side by side: one column per role, letters for what it may do on each menu. --}}
-        <p class="mb-3 text-sm text-slate-600">V view · C create · U update · D delete · X export · A approve · I invite · S sensitive data. Reach is shown under people-data menus.</p>
+        <p class="mb-3 text-sm text-slate-600">V view · C create · U update · D delete · X export · A approve · I invite · S sensitive data · P publish · R reassign · O override. Field access: Co contact · Em employment · Ec emergency · Do documents · Sd signed HR documents · Me medical. Reach is shown under people-data menus.</p>
         <section class="card overflow-x-auto p-0">
             <table class="min-w-full divide-y divide-slate-200 text-sm">
                 <thead class="bg-slate-50">
@@ -52,7 +52,7 @@
                                 @foreach ($allRoles as $r)
                                     @php
                                         $letters = collect($branch['actions'])->filter(fn ($a) => in_array("$branchKey.$a", $r->grants(), true))
-                                            ->map(fn ($a) => ['view' => 'V', 'create' => 'C', 'update' => 'U', 'delete' => 'D', 'export' => 'X', 'approve' => 'A', 'invite' => 'I', 'sensitive' => 'S'][$a] ?? strtoupper($a[0]));
+                                            ->map(fn ($a) => ['view' => 'V', 'create' => 'C', 'update' => 'U', 'delete' => 'D', 'export' => 'X', 'approve' => 'A', 'invite' => 'I', 'sensitive' => 'S', 'publish' => 'P', 'reassign' => 'R', 'override' => 'O', 'contact' => 'Co', 'employment' => 'Em', 'emergency' => 'Ec', 'documents' => 'Do', 'signed_docs' => 'Sd', 'medical' => 'Me'][$a] ?? strtoupper($a[0]));
                                     @endphp
                                     <td class="td whitespace-nowrap text-center">
                                         @if ($letters->isEmpty())
@@ -210,7 +210,7 @@
                 <div>
                     <label class="label" for="role-scope">Default data scope</label>
                     <select id="role-scope" wire:model="defaultScope" class="input" aria-describedby="role-scope-hint">
-                        @foreach ($scopeLabels as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach
+                        @foreach (\Illuminate\Support\Arr::except($scopeLabels, ['custom']) as $value => $label)<option value="{{ $value }}">{{ $label }}</option>@endforeach
                     </select>
                     <p id="role-scope-hint" class="mt-1 text-xs text-slate-500">Whose records it reaches on people-data screens. You can change it per screen later.</p>
                 </div>

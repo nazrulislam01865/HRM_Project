@@ -15,8 +15,11 @@ use Illuminate\Database\Seeder;
  * Same password as the other demo accounts ("password"). Never run on the live server.
  *
  *   Super Admin   admin@example.com      (DatabaseSeeder)
- *   Admin         hr.admin@example.com
- *   Line Manager  manager@example.com    manages Li Wei and Ananya Rao
+ *   HR Administrator    hr.admin@example.com
+ *   HR Executive        hr.executive@example.com
+ *   Department Manager  dept.manager@example.com   Engineering
+ *   Line Manager        manager@example.com        manages Li Wei and Ananya Rao
+ *   Auditor             auditor@example.com
  *   Employee      li.wei@example.com     (DatabaseSeeder)
  *
  * Run: php artisan db:seed --class=DemoRolesSeeder
@@ -36,6 +39,13 @@ class DemoRolesSeeder extends Seeder
             $engineering, 'Engineering Manager', 'Dhaka', 'Bangladesh', '2022-09-01');
         $this->account($company, $role('admin'), 'Farhana Islam', 'hr.admin@example.com',
             $hr, 'HR Executive', 'Dhaka', 'Bangladesh', '2023-02-12');
+
+        $this->account($company, $role('hr-executive'), 'Nusrat Jahan', 'hr.executive@example.com',
+            $hr, 'HR Officer', 'Dhaka', 'Bangladesh', '2024-01-15');
+        $this->account($company, $role('department-manager'), 'Tanvir Hasan', 'dept.manager@example.com',
+            $engineering, 'Head of Engineering', 'Dhaka', 'Bangladesh', '2021-04-11');
+        $this->account($company, $role('auditor'), 'Sadia Karim', 'auditor@example.com',
+            $hr, 'Internal Auditor', 'Dhaka', 'Bangladesh', '2023-08-06');
 
         // The Line Manager's team: Li Wei (can sign in) and Ananya Rao.
         Employee::withoutGlobalScopes()->where('company_id', $company->id)

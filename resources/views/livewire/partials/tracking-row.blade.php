@@ -1,5 +1,5 @@
 {{-- One assignment row on the tracking screen. $nested = shown under an employee group. --}}
-@php $state = $doc->state(); @endphp
+@php $state = $doc->state(); $mayOpen = $doc->employee && \App\Support\Access::seesHrDocuments(auth()->user(), $doc->employee); @endphp
 <tr wire:key="doc-{{ $doc->id }}" @class(['border-t border-slate-100 hover:bg-slate-50/60', 'max-md:bg-slate-50/60 max-md:pl-6' => $nested])>
     <td class="td stack-title">
         <div @class(['flex items-center gap-2', 'md:pl-11' => $nested])>
@@ -38,17 +38,17 @@
         <div class="flex items-center justify-end gap-1">
             @if ($state === 'declined')
                 @can('tracking.update')<a href="{{ route('documents.respond', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn-primary whitespace-nowrap px-2.5 py-1 text-xs" title="Reply, revise or withdraw">Respond</a>@endcan
-                <a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn px-2.5 py-1 text-xs">View</a>
+                @if ($mayOpen)<a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn px-2.5 py-1 text-xs">View</a>@endif
             @elseif (in_array($state, ['pending', 'overdue'], true))
                 @can('tracking.update')<button type="button" wire:click="remind({{ $doc->id }})" class="btn whitespace-nowrap px-2.5 py-1 text-xs">Remind</button>@endcan
                 @if ($state === 'overdue')
-                    @can('tracking.update')<button type="button" wire:click="extend({{ $doc->id }})" class="btn px-2.5 py-1 text-xs" title="Move the deadline 7 days later">Extend</button>@else<a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn px-2.5 py-1 text-xs">View</a>@endcan
+                    @can('tracking.update')<button type="button" wire:click="extend({{ $doc->id }})" class="btn px-2.5 py-1 text-xs" title="Move the deadline 7 days later">Extend</button>@else @if ($mayOpen)<a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn px-2.5 py-1 text-xs">View</a>@endif @endcan
                 @else
-                    <a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn px-2.5 py-1 text-xs">View</a>
+                    @if ($mayOpen)<a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn px-2.5 py-1 text-xs">View</a>@endif
                 @endif
             @elseif ($state === 'completed')
-                <a href="{{ route('employee-documents.download', $doc) }}" class="btn whitespace-nowrap px-2.5 py-1 text-xs">Download PDF</a>
-                <a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn px-2.5 py-1 text-xs">View</a>
+                @if ($mayOpen)<a href="{{ route('employee-documents.download', $doc) }}" class="btn whitespace-nowrap px-2.5 py-1 text-xs">Download PDF</a>@endif
+                @if ($mayOpen)<a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate class="btn px-2.5 py-1 text-xs">View</a>@endif
             @elseif ($state === 'scheduled' && $doc->waitingFor() === 'login')
                 <a href="{{ route('employees.show', $doc->employee_id) }}" wire:navigate class="btn whitespace-nowrap px-2.5 py-1 text-xs" title="Invite them to the portal from their profile">Invite employee</a>
             @elseif ($state === 'scheduled')
@@ -58,9 +58,9 @@
             @endif
             <x-actions-menu :label="'More actions for '.$doc->title">
                 @if (in_array($state, ['pending', 'overdue', 'declined'], true))
-                    <a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate role="menuitem" tabindex="-1" class="menu-item">View document</a>
+                    @if ($mayOpen)<a href="{{ route('my-documents.review', ['employeeDocument' => $doc, 'from' => 'tracking']) }}" wire:navigate role="menuitem" tabindex="-1" class="menu-item">View document</a>@endif
                     @can('tracking.update')<button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="extend({{ $doc->id }})">Extend deadline 7 days</button>@endcan
-                    <a href="{{ route('employee-documents.download', $doc) }}" role="menuitem" tabindex="-1" class="menu-item">Download PDF</a>
+                    @if ($mayOpen)<a href="{{ route('employee-documents.download', $doc) }}" role="menuitem" tabindex="-1" class="menu-item">Download PDF</a>@endif
                     @if (in_array($state, ['pending', 'overdue'], true))
                         @can('tracking.update')<button type="button" role="menuitem" tabindex="-1" class="menu-item" wire:click="moveToDraft({{ $doc->id }})" wire:confirm="Move “{{ $doc->title }}” back to Drafts? The employee is told it is being updated and won't see it until you send it again.">Move to draft</button>@endcan
                     @endif

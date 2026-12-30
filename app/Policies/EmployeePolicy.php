@@ -22,8 +22,7 @@ class EmployeePolicy
     /** NID / passport number and file: your own, or with the sensitive-data key inside your scope. */
     public function viewSensitive(User $user, Employee $employee): bool
     {
-        return $employee->user_id === $user->id
-            || ($user->hasPermission('employee_profiles.sensitive') && Access::reaches($user, $employee, 'employee_profiles'));
+        return Access::seesFields($user, $employee, 'identity');
     }
 
     /** Only the employee edits their own profile; HR changes go through review. */
@@ -51,6 +50,6 @@ class EmployeePolicy
     {
         return $employee->user_id !== $user->id
             && $user->hasPermission('profile_changes.approve')
-            && Access::reaches($user, $employee, 'profile_changes');
+            && Access::reaches($user, $employee, 'profile_changes', 'profile_changes.approve');
     }
 }

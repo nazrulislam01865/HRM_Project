@@ -16,7 +16,7 @@
                 @foreach ($request->rejectedChanges() as $c)
                     <li class="rounded-lg bg-slate-50 p-3 text-sm">
                         <p class="font-medium text-slate-900">{{ $c['label'] }}</p>
-                        <p class="text-slate-600">Asked for: {{ $c['requested'] ?: '—' }}</p>
+                        <p class="text-slate-600">Asked for: {{ \App\Support\Access::seesChange(auth()->user(), $employee, $c['key']) ? ($c['requested'] ?: '—') : 'Hidden' }}</p>
                         @if (! empty($c['comment']))<p class="mt-1 text-rose-800"><span class="font-medium">Reason:</span> {{ $c['comment'] }}</p>@endif
                         @if ($isMe && $request->follow_up === 'open')
                             <a href="{{ route('employees.edit', ['employee' => $employee, 'tab' => \App\Livewire\RejectedChanges::tabFor($c['key'])]) }}" wire:navigate class="mt-2 inline-block text-sm font-medium text-[var(--brand)] hover:underline">Fix and send again</a>

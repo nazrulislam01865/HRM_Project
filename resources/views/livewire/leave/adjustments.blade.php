@@ -1,5 +1,5 @@
 <div>
-    <x-page-header title="Balance adjustments" subtitle="Add or deduct days with a reason. A Super Admin approves each one." :crumbs="['Leave', 'Adjustments']" />
+    <x-page-header title="Balance adjustments" subtitle="Add or deduct days with a reason. Someone else approves each one." :crumbs="['Leave', 'Adjustments']" />
     @include('livewire.leave.flash')
     @can('balance_adjustments.create')
         <form wire:submit="save" class="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">

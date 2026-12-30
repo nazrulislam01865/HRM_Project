@@ -1,16 +1,14 @@
 /**
  * Lower-right toast notifications.
  *
- *  - Every Livewire "saveDraft" call shows "Saving draft…" with a running progress bar,
- *    then "Draft saved" (or what went wrong). Nothing has to be added to each page.
+ *  - Every Livewire save (or other write, or file download) shows a loader with a percentage,
+ *    then how it ended. Nothing has to be added to each page; see WORK below.
  *  - Every file upload shows its progress, and a clear message when the server refuses
  *    the file (too large for the web server, wrong type, network error). Before, a refused
  *    upload failed silently and looked like the button did nothing.
  *  - Anything can show one: window.dispatchEvent(new CustomEvent('toast', { detail: { … } }))
  *    or, from PHP, $this->dispatch('toast', title: '…', message: '…', type: 'success').
  */
-
-const DRAFT_METHODS = ['saveDraft'];
 
 function toastStore() {
     let seq = 0;
@@ -60,18 +58,50 @@ document.addEventListener('alpine:init', () => {
     window.addEventListener('toast', (e) => window.toast(Array.isArray(e.detail) ? e.detail[0] : e.detail));
 });
 
+// Every action that writes data or prepares a file gets a loader with a percentage. Screen-only actions
+// (open, close, switch tab, filter) are left alone.
+const WORK = /^(save|submit|publish|approve|reject|decide|assign|send|invite|add(Employee|Department|Grade|Position)|delete|archive|restore|revoke|extend|withdraw|change|create|upload|accept|decline|override|overturn|uphold|appeal|answer|askInfo|remind|bulkRemind|mark|keep|skip|move|export|download|sample|generate|runCheck|import|login|punch|lock|reopen|reverse|evaluate|link|readFile)/;
+// These only write when given an id; without one they just close a form.
+const WORK_WITH_PARAMS = /^(cancel|confirm)$/;
+
+/**
+ * The server does not report how far a save has got, so the percentage is an estimate:
+ * it rises while we wait, slows down before the end and shows 100% only once the server answers.
+ */
+function workLoader(title) {
+    let progress = 5;
+    const id = window.toast({ type: 'loading', title, message: 'Keep this page open.', progress, timeout: 0 });
+    const timer = setInterval(() => {
+        // Dismissed by the user: do not bring it back.
+        if (!window.Alpine.store('toasts').items.some((t) => t.id === id)) return clearInterval(timer);
+        progress = Math.min(95, progress + Math.max(1, Math.round((95 - progress) * 0.08)));
+        window.toast({ id, type: 'loading', title, message: 'Keep this page open.', progress, timeout: 0 });
+    }, 250);
+
+    return {
+        done(result) {
+            clearInterval(timer);
+            window.toast({ id, progress: 100, timeout: 2000, ...result });
+        },
+    };
+}
+
 document.addEventListener('livewire:init', () => {
-    // Save draft: "Saving…" → "Draft saved" / "Check the highlighted fields" / "Couldn't save".
     window.Livewire.interceptAction(({ action, onSuccess, onError, onFailure }) => {
-        if (!DRAFT_METHODS.includes(action.name)) return;
-        const id = window.toast({ type: 'loading', title: 'Saving draft…', message: 'Keep this page open.', timeout: 0 });
+        const name = action.name;
+        if (!WORK.test(name) && !(WORK_WITH_PARAMS.test(name) && action.params?.length)) return;
+
+        const draft = name === 'saveDraft';
+        const file = /^(export|download|sample|generate)/.test(name);
+        const loader = workLoader(draft ? 'Saving draft…' : file ? 'Preparing your file…' : /^(save|submit)/.test(name) ? 'Saving…' : 'Working…');
+
         onSuccess(() => setTimeout(() => {
             const problems = errorCount(action.component);
-            window.toast(problems
-                ? { id, type: 'warning', title: 'Draft not saved', message: 'Fix the highlighted ' + (problems === 1 ? 'field' : 'fields') + ' and save again.', timeout: 6000 }
-                : { id, type: 'success', title: 'Draft saved', message: 'You can come back and finish it later.' });
+            loader.done(problems
+                ? { type: 'warning', title: draft ? 'Draft not saved' : 'Not saved', message: 'Fix the highlighted ' + (problems === 1 ? 'field' : 'fields') + ' and try again.', timeout: 6000 }
+                : { type: 'success', title: draft ? 'Draft saved' : 'Done (100%)', message: draft ? 'You can come back and finish it later.' : '' });
         }, 0));
-        const failed = () => window.toast({ id, type: 'error', title: 'Couldn’t save the draft', message: 'Check your connection and try again.', timeout: 7000 });
+        const failed = () => loader.done({ type: 'error', title: draft ? 'Couldn’t save the draft' : 'Something went wrong', message: 'Check your connection and try again.', timeout: 7000 });
         onError(failed);
         onFailure(failed);
     });

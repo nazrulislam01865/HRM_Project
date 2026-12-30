@@ -7,9 +7,9 @@ use App\Models\User;
 
 class LeaveRequestHandler
 {
-    public function decide(int $id, bool $approve, string $note, User $by): void
+    public function decide(int $id, bool $approve, string $note, User $by, bool $final = false): void
     {
-        app(LeaveRequests::class)->decide($id, $approve, $note, $by);
+        app(LeaveRequests::class)->decide($id, $approve, $note, $by, $final);
     }
 
     /** @return array<int, array<string, string>> */
@@ -26,7 +26,8 @@ class LeaveRequestHandler
                 'Request' => ($r->status === 'cancel_pending' ? 'Cancel approved ' : '').$r->type->name,
                 'Dates' => $r->start_date->format('d M Y').' to '.$r->end_date->format('d M Y').' · '.$r->days.' day(s)',
                 'Reason' => $r->reason,
-                'Balance' => $balance['available'].' available, '.$balance['used'].' used',
+                // A type without a yearly quota, such as unpaid leave, has no balance to run out of.
+                'Balance' => (app(PlanResolver::class)->planFor($r->employee)?->rules()->where('leave_type_id', $r->leave_type_id)->value('annual_days') === null ? 'No limit' : $balance['available'].' available').', '.$balance['used'].' used',
                 'Also away' => $away->implode(', ') ?: 'Nobody in the department',
             ]];
         })->all();

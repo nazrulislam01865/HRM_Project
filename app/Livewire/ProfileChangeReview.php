@@ -6,6 +6,7 @@ use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Models\ProfileChangeRequest;
 use App\Models\User;
+use App\Services\ApprovalRouting;
 use App\Services\ProfileChangeDecision;
 use App\Support\Access;
 use App\Support\RequiresPermission;
@@ -126,7 +127,12 @@ class ProfileChangeReview extends Component
 
     private function apply(int $requestId, string $decision, array $keys, string $comment): void
     {
-        app(ProfileChangeDecision::class)->decide(self::reviewable()->findOrFail($requestId), $decision, $keys, $comment, auth()->user());
+        $request = self::reviewable()->findOrFail($requestId);
+        $routing = app(ApprovalRouting::class);
+        $waiting = $routing->current('profile_changes', $request->id);
+        // A Super Admin may decide what was assigned to someone else; that ends it, and the log says so.
+        $over = $waiting !== null && ! $routing->canDecide(auth()->user(), $waiting) && auth()->user()->isSuperAdmin();
+        app(ProfileChangeDecision::class)->decide($request, $decision, $keys, $comment, auth()->user(), final: $over);
     }
 
     /** Rejections the employee asked this user to look at again. */
@@ -206,7 +212,7 @@ class ProfileChangeReview extends Component
             // A request routed to one person (their Reporting Manager, a role...) is decided by them, not by every HR approver.
             $query->where(fn ($q) => $q
                 ->whereDoesntHave('assignment', fn ($a) => $a->where('status', 'pending')->where(fn ($w) => $w->whereNotNull('approver_id')->orWhere('pool', 'role')))
-                ->orWhereHas('assignment', fn ($a) => $a->where('approver_id', $user->id)));
+                ->orWhereHas('assignment', fn ($a) => $a->where('status', 'pending')->where('approver_id', $user->id)));
         }
         if (! $user->isSuperAdmin()) {
             // HR admins' own profiles are for a Super Admin to decide.

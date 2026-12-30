@@ -6,6 +6,7 @@ use App\Models\Employee;
 use App\Models\LeaveAssignmentRule;
 use App\Models\LeaveEnrollment;
 use App\Models\LeavePlan;
+use Illuminate\Database\Eloquent\Model;
 
 /** The leave plan of an employee: an HR override, else the highest-priority matching assignment rule. */
 class PlanResolver
@@ -25,22 +26,28 @@ class PlanResolver
             if ($rule->plan?->status !== 'active' || $rule->plan->effective_from->gt(today()) || $months < $rule->min_service_months) {
                 continue;
             }
-            foreach (self::CRITERIA as $column => $attribute) {
-                if ($rule->{$column} !== null && (string) $rule->{$column} !== (string) $employee->{$attribute}) {
-                    continue 2;
-                }
+            if (self::matches($rule, $employee)) {
+                return $rule->plan;
             }
-
-            return $rule->plan;
         }
 
         return null;
     }
 
-    /** An active rule of the same priority that could match the same person, or null. A tie must not be saved. */
-    public function conflict(array $data, int $companyId, ?int $ignoreId = null): ?LeaveAssignmentRule
+    /** Does this person meet every condition the rule sets? An empty condition matches everyone. */
+    public static function matches(Model $rule, Employee $employee): bool
     {
-        return LeaveAssignmentRule::withoutGlobalScopes()->where('company_id', $companyId)->where('is_active', true)
+        return collect(self::CRITERIA)->every(fn ($attribute, $column) => $rule->{$column} === null || (string) $rule->{$column} === (string) $employee->{$attribute});
+    }
+
+    /**
+     * An active rule of the same priority that could match the same person, or null. A tie must not be saved.
+     *
+     * @param  class-string<Model>  $model
+     */
+    public function conflict(array $data, int $companyId, ?int $ignoreId = null, string $model = LeaveAssignmentRule::class): ?Model
+    {
+        return $model::withoutGlobalScopes()->where('company_id', $companyId)->where('is_active', true)
             ->where('priority', $data['priority'])->when($ignoreId, fn ($q) => $q->whereKeyNot($ignoreId))->get()
             ->first(fn ($other) => collect(array_keys(self::CRITERIA))->every(
                 fn ($c) => ($data[$c] ?? null) === null || $other->{$c} === null || (string) $other->{$c} === (string) $data[$c]));

@@ -7,6 +7,8 @@ use App\Models\Department;
 use App\Models\Employee;
 use App\Models\ImportBatch;
 use App\Models\Position;
+use App\Rules\PersonName;
+use App\Support\RequiresPermission;
 use Illuminate\Support\Facades\DB;
 use Livewire\Component;
 use Livewire\WithFileUploads;
@@ -31,13 +33,13 @@ class Imports extends Component
         }, 'employee-import-template.csv', ['Content-Type' => 'text/csv']);
     }
 
-    #[\App\Support\RequiresPermission('imports.create')]
-    public function upload(): void
+    #[RequiresPermission('imports.create')]
+    public function readFile(): void
     {
         $this->validate(['file' => ['required', 'file', 'mimes:csv,txt', 'max:2048']], ['file.max' => 'The file must be 2 MB or smaller.']);
 
         $handle = fopen($this->file->getRealPath(), 'r');
-        $header = array_map(fn ($h) => strtolower(trim(preg_replace('/^\xEF\xBB\xBF/', '', (string) $h))), fgetcsv($handle) ?: []);
+        $header = array_map(fn ($h) => strtolower(trim(preg_replace('/^\xEF\xBB\xBF/', '', (string) $h))), fgetcsv($handle, escape: '') ?: []);
         $missing = array_diff(self::COLUMNS, $header);
         if ($missing) {
             fclose($handle);
@@ -52,7 +54,7 @@ class Imports extends Component
         $seen = [];
         $rows = [];
 
-        while (($line = fgetcsv($handle)) !== false && count($rows) < 500) {
+        while (($line = fgetcsv($handle, escape: '')) !== false && count($rows) < 500) {
             if (count(array_filter($line, fn ($c) => trim((string) $c) !== '')) === 0) {
                 continue;
             }
@@ -63,7 +65,7 @@ class Imports extends Component
             $email = strtolower($r['work_email']);
             if ($r['name'] === '') {
                 $errors[] = 'Name is required';
-            } elseif (! \App\Rules\PersonName::passes($r['name'])) {
+            } elseif (! PersonName::passes($r['name'])) {
                 $errors[] = 'Name may only contain letters, spaces, hyphens, apostrophes and full stops';
             }
             if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -115,7 +117,7 @@ class Imports extends Component
         $this->batchId = ImportBatch::findOrFail($id)->id;
     }
 
-    #[\App\Support\RequiresPermission('imports.create')]
+    #[RequiresPermission('imports.create')]
     public function cancel(int $id): void
     {
         $batch = ImportBatch::where('status', 'preview')->findOrFail($id);
@@ -124,7 +126,7 @@ class Imports extends Component
     }
 
     /** Import only the valid rows; rows with errors are skipped and stay listed in the batch. */
-    #[\App\Support\RequiresPermission('imports.create')]
+    #[RequiresPermission('imports.create')]
     public function confirm(int $id): void
     {
         $batch = ImportBatch::where('status', 'preview')->findOrFail($id);

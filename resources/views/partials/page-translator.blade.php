@@ -19,9 +19,28 @@
         // Dates such as "19 Dec 2026" or "19 Dec 2026, 10:15" (Chinese order).
         let d = k.match(/^(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4})(, \d{1,2}:\d{2})?$/);
         if (d) return d[3] + '年' + MONTHS[d[2]] + '月' + d[1] + '日' + (d[4] ? ' ' + d[4].slice(2) : '');
+        // "Mon, 28 Dec 2026", "December 2026" and "28 Dec 2026 to 30 Dec 2026".
+        d = k.match(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*, (\d.*)$/);
+        if (d && lookup(d[2])) return lookup(d[2]) + ' ' + '周' + { Mon: '一', Tue: '二', Wed: '三', Thu: '四', Fri: '五', Sat: '六', Sun: '日' }[d[1]];
+        d = k.match(/^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{4})$/);
+        if (d) return d[2] + '年' + MONTHS[d[1]] + '月';
+        d = k.match(/^(\d{1,2} [A-Z][a-z]{2} \d{4}) to (\d{1,2} [A-Z][a-z]{2} \d{4})$/);
+        if (d) return lookup(d[1]) + ' 至 ' + lookup(d[2]);
         // Phrases around a name: "From Personal phone", "default “6 months”" (the name is translated when it can be).
         if (! shapes) shapes = Object.keys(dict).filter((x) => x.includes('§')).map((x) => [new RegExp('^' + x.split('§').map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(.+?)') + '$'), dict[x]]);
         for (const [re, to] of shapes) { const m = k.match(re); if (m) return to.replace('§', lookup(m[1]) ?? m[1]); }
+        // Numbers and a name in one sentence: "5 late day(s) … of Casual Leave" is looked up as "# late day(s) … of §".
+        const counted = k.replace(/\d+/g, '#');
+        if (counted !== k) {
+            const found = k.match(/\d+/g);
+            for (const [re, to] of shapes) {
+                const m = counted.match(re);
+                if (! m || ! m[0].includes('#')) continue;
+                let n = 0;
+                const name = m[1].replace(/#/g, () => found[found.length - (m[1].match(/#/g) || []).length] ?? '');
+                return to.replace(/#/g, () => found[n++] ?? '').replace('§', lookup(name) ?? name);
+            }
+        }
         // Parts joined by a dot: "HR enters it when assigning · default “6 months”".
         if (k.includes(' · ')) { const parts = k.split(' · ').map((x) => lookup(x) ?? x); if (parts.some((x, i) => x !== k.split(' · ')[i])) return parts.join(' · '); }
         // Text with numbers: "Showing 1–10 of 18 employees" is looked up as "Showing #–# of # employees".

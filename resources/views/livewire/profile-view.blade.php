@@ -37,7 +37,7 @@
                     @endforeach
                 </dl>
             </section>
-            @if ($loop->first)
+            @if ($loop->first && $sees('employment'))
                 @include('livewire.partials.profile.work-details')
             @endif
         @endforeach
@@ -50,6 +50,8 @@
             </dl>
         </section>
 
+    @elseif (in_array($tab, ['education', 'employment'], true) && ! $sees('employment'))
+        <section class="card"><p class="text-sm text-slate-500">Your role does not show this information.</p></section>
     @elseif ($tab === 'education')
         <section class="card">
             <h3 class="mb-3 border-b border-slate-100 pb-3 font-semibold text-slate-900">Education</h3>
@@ -108,6 +110,8 @@
             @endif
         </section>
 
+    @elseif ($tab === 'documents' && ! $sees('documents'))
+        <section class="card"><p class="text-sm text-slate-500">Your role does not show this information.</p></section>
     @elseif ($tab === 'documents')
         <section class="card p-0">
             <h3 class="border-b border-slate-100 px-5 py-4 font-semibold text-slate-900">Documents</h3>

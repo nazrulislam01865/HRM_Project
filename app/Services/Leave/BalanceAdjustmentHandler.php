@@ -10,18 +10,20 @@ use Illuminate\Support\Facades\DB;
 
 class BalanceAdjustmentHandler
 {
-    public function decide(int $id, bool $approve, string $note, User $by, bool $final = false): void
+    public function decide(int $id, bool $approve, string $note, ?User $by, bool $override = false): void
     {
-        DB::transaction(function () use ($id, $approve, $note, $by, $final) {
+        DB::transaction(function () use ($id, $approve, $note, $by, $override) {
             $a = BalanceAdjustment::withoutGlobalScopes()->lockForUpdate()->findOrFail($id);
             abort_unless($a->status === 'pending', 409, 'This adjustment was already decided.');
-            abort_if($by->id === $a->maker_id || $by->id === $a->employee->user_id, 403, 'Someone else must decide this.');
+            abort_if($by && ($by->id === $a->maker_id || $by->id === $a->employee->user_id), 403, 'Someone else must decide this.');
             $routing = app(ApprovalRouting::class);
-            $routing->authorize('balance_adjustments', $a->id, $by, $final);
-            if ($approve && $routing->advance('balance_adjustments', $a->id, $by, $note, $final)) {
+            if ($by) {
+                $routing->authorize('balance_adjustments', $a->id, $by, $override, $approve);
+            }
+            if ($approve && $routing->advance('balance_adjustments', $a->id, $by, $note, $override)) {
                 return;
             }
-            $a->update(['status' => $approve ? 'approved' : 'rejected', 'decided_by' => $by->id, 'decided_at' => now(), 'decision_note' => $note ?: null]);
+            $a->update(['status' => $approve ? 'approved' : 'rejected', 'decided_by' => $by?->id, 'decided_at' => now(), 'decision_note' => $note ?: null]);
             if ($approve) {
                 app(Ledger::class)->post($a->employee, $a->leave_type_id, $a->year, 'adjust', $a->days, ['balance_adjustment_id' => $a->id, 'note' => $a->reason, 'unique_key' => "adjust:{$a->id}"]);
             }

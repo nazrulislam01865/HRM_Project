@@ -3,7 +3,9 @@
 namespace App\Livewire\Leave;
 
 use App\Models\AuditLog;
-use App\Support\RequiresPermission;
+use App\Services\ApprovalRouting;
+use App\Services\ProcessRequests;
+use App\Support\Access;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -16,7 +18,12 @@ use Livewire\Component;
 abstract class SetupPage extends Component
 {
     /** The access branch whose create, update, delete and publish keys guard this page. */
-    protected string $branch = 'leave_setup';
+    protected string $branch;
+
+    /** The process that approves a live record, and the kind of record it changes (ProcessRequests::RECORDS). */
+    protected ?string $process = null;
+
+    protected string $record = '';
 
     public bool $showModal = false;
 
@@ -88,7 +95,6 @@ abstract class SetupPage extends Component
         $this->showModal = false;
     }
 
-    #[RequiresPermission('leave_setup.create', 'leave_setup.update', 'attendance_setup.create', 'attendance_setup.update')]
     public function save(): void
     {
         $row = $this->editingId ? $this->model()::findOrFail($this->editingId) : null;
@@ -113,11 +119,21 @@ abstract class SetupPage extends Component
             $this->addError("form.$field", $message);
         }
         // Making a record live, or changing one that already is, needs "Publish".
-        if (! auth()->user()->can($this->branch.'.publish') && ($this->isLive($data) || ($row && $this->isLive($row)))) {
+        if (in_array($this->branch.'.publish', Access::keys(), true) && ! auth()->user()->can($this->branch.'.publish') && ($this->isLive($data) || ($row && $this->isLive($row)))) {
             $this->addError('form.'.array_key_first($fields), 'This is in use, or would be at once. Someone who may publish has to save it.');
         }
         if ($this->getErrorBag()->isNotEmpty()) {
             return;
+        }
+        if ($this->process && ($this->isLive($data) || ($row && $this->isLive($row)))) {
+            app(ApprovalRouting::class)->ensureOpen(auth()->user()->company_id, $this->process);
+            if (app(ApprovalRouting::class)->required(auth()->user()->company_id, $this->process)) {
+                app(ProcessRequests::class)->submit($this->process, $this->title().': '.($data['name'] ?? '#'.($row?->id ?? 'new')), null, ['record' => $this->record, 'id' => $row?->id, 'values' => $data], $row ? $this->record.':'.$row->id : null);
+                $this->showModal = false;
+                session()->flash('status', 'Sent for approval. It takes effect once it is approved.');
+
+                return;
+            }
         }
         DB::transaction(function () use (&$row, $data) {
             $row ? $row->update($data) : $row = $this->model()::create($data);
@@ -132,10 +148,9 @@ abstract class SetupPage extends Component
 
     private function section(): string
     {
-        return $this->branch === 'leave_setup' ? 'Leave' : 'Attendance';
+        return str_starts_with(static::class, __NAMESPACE__) ? 'Leave' : 'Attendance';
     }
 
-    #[RequiresPermission('leave_setup.delete', 'attendance_setup.delete')]
     public function delete(int $id): void
     {
         abort_unless(auth()->user()->can($this->branch.'.delete'), 403);

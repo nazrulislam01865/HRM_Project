@@ -2,14 +2,16 @@
 
 use App\Livewire\AuditLogView;
 use App\Livewire\DocumentAssign;
+use App\Livewire\EmployeeAccess;
 use App\Livewire\EmployeeForm;
 use App\Livewire\Imports;
 use App\Livewire\Login;
+use App\Livewire\MyApprovals;
 use App\Livewire\ProfileEdit;
 use App\Livewire\Reports;
-use App\Livewire\UserManager;
 use App\Mail\DocumentAssigned;
 use App\Mail\EmployeeInvited;
+use App\Models\ApprovalAssignment;
 use App\Models\AuditLog;
 use App\Models\Company;
 use App\Models\Department;
@@ -67,20 +69,28 @@ test('assigning a document fills placeholders, applies HR edits, emails a PDF an
     test()->get("/employee-documents/{$assignment->id}/download")->assertOk()->assertHeader('content-type', 'application/pdf');
 });
 
-test('adding an employee can create a login and email the credentials', function () {
+test('adding an employee asks for onboarding approval, and the login is created and emailed after it', function () {
     Mail::fake();
     $company = Company::create(['name' => 'A', 'code' => 'A']);
     $structure = adminStructure($company);
-    test()->actingAs(makeUser($company, ['employees.manage']));
+    [$hr, $other] = [hrUser($company), hrUser($company)];
+    $boss = Employee::withoutGlobalScopes()->findOrFail(employeeFor($other, $company, 'B-1')->id);
+    $boss->update(['department_id' => $structure['department']->id]);
+    test()->actingAs($hr);
 
     Livewire::test(EmployeeForm::class)->set([
         'firstName' => 'New', 'lastName' => 'Hire', 'workPhone' => '+8801711111111', 'workEmail' => 'new.hire@example.com', 'departmentId' => $structure['department']->id,
         'positionId' => $structure['position']->id, 'joinDate' => now()->addDay()->toDateString(), 'workCountry' => Employee::COUNTRIES[0],
-        'officeCity' => 'Dhaka', 'createLogin' => true,
+        'officeCity' => 'Dhaka', 'createLogin' => true, 'reportingManagerId' => $boss->id,
     ])->call('save')->assertHasNoErrors();
+    expect(User::where('email', 'new.hire@example.com')->exists())->toBeFalse();
+    Mail::assertNotSent(EmployeeInvited::class);
 
-    $user = User::where('email', 'new.hire@example.com')->first();
-    expect($user)->not->toBeNull()->and($user->company_id)->toBe($company->id);
+    // The manager is an HR Administrator too, so one approval covers both levels.
+    test()->actingAs($other);
+    $id = ApprovalAssignment::where('process', 'onboarding')->sole()->id;
+    Livewire::test(MyApprovals::class)->set('comment.a'.$id, 'Welcome')->call('approve', $id)->assertHasNoErrors();
+    expect(User::where('email', 'new.hire@example.com')->first()?->company_id)->toBe($company->id);
     Mail::assertSent(EmployeeInvited::class, fn ($m) => $m->hasTo('new.hire@example.com') && strlen($m->temporaryPassword) >= 12);
 });
 
@@ -107,14 +117,13 @@ test('import previews errors and only imports valid rows', function () {
 
 test('a deactivated user cannot sign in and admin pages are permission gated', function () {
     $company = Company::create(['name' => 'A', 'code' => 'A']);
-    $admin = makeUser($company, ['users.manage', 'audit.view', 'reports.view']);
+    $admin = User::factory()->create(['company_id' => $company->id, 'role_id' => Role::ensureDefaults($company->id)->id]);
     $other = makeUser($company, []);
-    $other->role->update(['rank' => 10]); // ranked below the admin, so the admin may manage them
     test()->actingAs($admin);
 
-    Livewire::test(UserManager::class)->call('toggleActive', $other->id);
+    Livewire::test(EmployeeAccess::class)->call('choose', $other->id)->call('changeLogin', false)->assertHasNoErrors();
     expect($other->fresh()->is_active)->toBeFalse();
-    Livewire::test(UserManager::class)->call('toggleActive', $admin->id); // cannot deactivate yourself
+    Livewire::test(EmployeeAccess::class)->call('choose', $admin->id)->call('changeLogin', false)->assertForbidden(); // cannot suspend yourself
     expect($admin->fresh()->is_active)->toBeTrue();
 
     auth()->logout();
@@ -128,18 +137,17 @@ test('a deactivated user cannot sign in and admin pages are permission gated', f
 test('audit log records actions, is company scoped and exports; reports export CSV', function () {
     $a = Company::create(['name' => 'A', 'code' => 'A']);
     $b = Company::create(['name' => 'B', 'code' => 'B']);
-    $admin = makeUser($a, ['users.manage', 'audit.view', 'audit.export', 'reports.view', 'reports.export']);
+    $admin = User::factory()->create(['company_id' => $a->id, 'role_id' => Role::ensureDefaults($a->id)->id]);
     $target = makeUser($a, []);
-    $target->role->update(['rank' => 10]);
     $foreignAdmin = makeUser($b, ['users.manage']);
     test()->actingAs($foreignAdmin);
     AuditLog::record('Secret B event', 'X', 'b');
 
     test()->actingAs($admin);
     employeeFor(null, $a);
-    Livewire::test(UserManager::class)->call('toggleActive', $target->id);
+    Livewire::test(EmployeeAccess::class)->call('choose', $target->id)->call('changeLogin', false);
 
-    $c = Livewire::test(AuditLogView::class)->assertSee('User deactivated')->assertDontSee('Secret B event');
+    $c = Livewire::test(AuditLogView::class)->assertSee('Login suspended')->assertDontSee('Secret B event');
     $c->call('export')->assertFileDownloaded();
 
     Livewire::test(Reports::class)->assertSee('Headcount')->call('export')->assertFileDownloaded();
@@ -212,10 +220,9 @@ test('production setup command creates a company, roles and an admin who has eve
         ->assertSuccessful();
 
     $user = User::where('email', 'hana@acme.test')->first();
-    expect($user->role->name)->toBe('Super Admin')->and($user->isSuperAdmin())->toBeTrue()
+    expect($user->role->name)->toBe('Super Administrator')->and($user->isSuperAdmin())->toBeTrue()
         ->and($user->can('audit.view'))->toBeTrue()->and($user->can('roles.update'))->toBeTrue()->and($user->can('sent_emails.view'))->toBeTrue();
-    expect(Role::withoutGlobalScopes()->where('slug', 'admin')->value('rank'))->toBe(50)
-        ->and(Role::withoutGlobalScopes()->where('slug', 'employee')->value('permissions'))->toBe(['profile.update', 'directory.view', 'my_leave.view', 'my_leave.create', 'my_attendance.view', 'my_attendance.create']);
+    expect(array_diff(['profile.update', 'my_leave.view', 'my_leave.create', 'my_attendance.view', 'my_attendance.create'], Role::withoutGlobalScopes()->where('slug', 'employee')->value('permissions')))->toBe([]);
 
     test()->artisan('hrm:setup', ['--name' => 'Other', '--admin-name' => 'X', '--admin-email' => 'x@y.test'])->assertFailed();
 });

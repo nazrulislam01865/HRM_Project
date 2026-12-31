@@ -31,10 +31,10 @@ class EmployeePolicy
         return $employee->user_id === $user->id && $user->hasPermission('profile.update');
     }
 
-    /** Archive or restore: with "work_details.update", for people ranked below you and never yourself. */
+    /** Archive or restore: with "work_details.archive", for people ranked below you and never yourself. */
     public function archive(User $user, Employee $employee): bool
     {
-        return $user->company_id === $employee->company_id && $user->hasPermission('work_details.update')
+        return $user->company_id === $employee->company_id && $user->hasPermission('work_details.archive')
             && app(EmployeeRemoval::class)->refusal($user, $employee) === null;
     }
 

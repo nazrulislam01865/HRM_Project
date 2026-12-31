@@ -19,7 +19,7 @@ use Illuminate\Database\Eloquent\Model;
 /** LA-14: which employees get which policy and shift. */
 class AssignmentRules extends SetupPage
 {
-    protected string $branch = 'attendance_setup';
+    protected string $branch = 'attendance_assignment';
 
     public ?int $testId = null;
 

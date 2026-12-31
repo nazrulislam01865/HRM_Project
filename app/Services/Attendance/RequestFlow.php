@@ -52,9 +52,6 @@ abstract class RequestFlow
             Employee::withoutGlobalScopes()->whereKey($employee->id)->lockForUpdate()->first();
             $request = $this->model()::withoutGlobalScopes()->create($check() + ['company_id' => $employee->company_id, 'employee_id' => $employee->id, 'status' => 'pending']);
             $assignment = $this->routing->assign($this->workflow(), $request->id, $employee);
-            if (! $assignment) {
-                $this->refuse('Nobody can approve this request yet. Ask HR to set your reporting manager.');
-            }
             $this->log('requested', $request);
             if ($assignment->status === 'approved') {
                 $this->decide($request->id, true, '', null);
@@ -64,28 +61,28 @@ abstract class RequestFlow
         });
     }
 
-    public function withdraw(Model $request): void
+    public function withdraw(Model $request, string $note = ''): void
     {
-        DB::transaction(function () use ($request) {
+        DB::transaction(function () use ($request, $note) {
             $request = $this->locked($request->id);
             abort_unless($request->status === 'pending', 409, 'Only a pending request can be withdrawn.');
             $request->update(['status' => 'withdrawn']);
-            $this->routing->settle($this->workflow(), $request->id, 'withdrawn', auth()->user());
+            $this->routing->settle($this->workflow(), $request->id, 'withdrawn', auth()->user(), $note);
             $this->log('withdrawn', $request);
         });
     }
 
-    /** Without $by the workflow needs no approval; $final is an override that skips the steps left. */
-    public function decide(int $id, bool $approve, string $note, ?User $by, bool $final = false): void
+    /** Without $by the process needs no approval; $override approves this level in place of its approver. */
+    public function decide(int $id, bool $approve, string $note, ?User $by, bool $override = false): void
     {
-        DB::transaction(function () use ($id, $approve, $note, $by, $final) {
+        DB::transaction(function () use ($id, $approve, $note, $by, $override) {
             $request = $this->locked($id);
             abort_unless($request->status === 'pending', 409, 'This request was already decided.');
             abort_if($by && $request->employee->user_id === $by->id, 403, 'Nobody decides their own request.');
             if ($by) {
-                $this->routing->authorize($this->workflow(), $id, $by, $final);
+                $this->routing->authorize($this->workflow(), $id, $by, $override, $approve);
             }
-            if ($approve && $this->routing->advance($this->workflow(), $id, $by, $note, $final)) {
+            if ($approve && $this->routing->advance($this->workflow(), $id, $by, $note, $override)) {
                 return;
             }
             if ($approve) {

@@ -32,7 +32,7 @@ class EmployeeRemoval
         return match (true) {
             $employee->user_id === $by->id => 'You cannot archive or delete your own record.',
             $user && ! $by->isSuperAdmin() && $user->rank() >= $by->rank() => 'You can only do this for people ranked below you.',
-            $user && $user->isSuperAdmin() && app(AccessApprovals::class)->lastSuperAdmin($user) => 'There must always be at least one active Super Admin.',
+            $user && $user->isSuperAdmin() && app(AccessControl::class)->lastSuperAdmin($user) => 'There must always be at least one active Super Admin.',
             default => null,
         };
     }

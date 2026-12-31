@@ -31,8 +31,8 @@ abstract class RequestQueue extends Component
         $assignment = $routing->current($this->workflow(), $id);
         abort_unless($assignment && $routing->canDecide(auth()->user(), $assignment), 403, 'This request is not assigned to you, or it was already decided.');
         $note = trim($this->note[$id] ?? '');
-        if (! $approve && $note === '') {
-            $this->addError("note.$id", 'Say why, so the employee knows.');
+        if ($note === '') {
+            $this->addError("note.$id", 'Write the reason for your decision first.');
 
             return;
         }

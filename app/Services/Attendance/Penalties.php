@@ -93,6 +93,23 @@ class Penalties
             ? ['dates' => $dates, 'action' => $policy->absence_action, 'days' => $policy->absence_action === 'payroll' ? count($dates) : 0, 'leave_type_id' => null] : null;
     }
 
+    /** Refuse, before anyone is asked to approve it, what could not be posted anyway. */
+    public function ensurePostable(AttendanceViolation $v, array $as): void
+    {
+        abort_unless($v->status === 'pending', 409, 'This was already decided.');
+        $this->periods->guard($v->company_id, $v->month, field: 'note');
+        if ($as['action'] === 'warning') {
+            return;
+        }
+        if ($as['days'] > $v->days || $as['days'] <= 0) {
+            $this->refuse('Post more than zero and at most the proposed days.');
+        }
+        $left = $as['action'] === 'leave' ? $this->ledger->balance($v->employee_id, (int) $as['leave_type_id'], $v->month->year)['available'] : null;
+        if ($left !== null && $as['days'] > $left) {
+            $this->refuse("Only $left day(s) of this leave are available. Post fewer days or choose a payroll adjustment.");
+        }
+    }
+
     /**
      * HR may make a proposal milder (fewer days, another action), never harsher.
      *

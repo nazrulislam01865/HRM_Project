@@ -49,7 +49,8 @@ class Closing
         return ['Days counted' => (int) $counts->sum(), 'Late' => (int) ($counts['late'] ?? 0), 'Absent' => (int) ($counts['absent'] ?? 0), 'Missing check-out' => (int) ($counts['missing_checkout'] ?? 0)];
     }
 
-    public function lock(int $companyId, CarbonInterface $month, string $note, User $by): void
+    /** Refuse a month that cannot be closed now, before anyone is asked to approve it. */
+    public function ensureReady(int $companyId, CarbonInterface $month): void
     {
         if (! $this->isOver($month)) {
             $this->refuse('This month is not over yet.');
@@ -59,15 +60,26 @@ class Closing
         }
         // Counts the days that are missing and proposes what the rules ask for, so nothing is forgotten. New proposals stay even when closing is refused.
         $this->penalties->evaluate($companyId, $month);
+        $this->ensureNothingWaits($companyId, $month);
+    }
+
+    private function ensureNothingWaits(int $companyId, CarbonInterface $month): void
+    {
+        $waiting = array_sum($this->waiting($companyId, $month));
+        if ($waiting) {
+            $this->refuse("$waiting item(s) are still waiting for a decision. Decide them first.");
+        }
+    }
+
+    public function lock(int $companyId, CarbonInterface $month, string $note, User $by): void
+    {
+        $this->ensureReady($companyId, $month);
 
         DB::transaction(function () use ($companyId, $month, $note, $by) {
             // Waits for changes in progress and holds new ones back (Periods::guard).
             Company::whereKey($companyId)->lockForUpdate()->first();
             abort_if($this->periods->isClosed($companyId, $month), 409, 'This month is already closed.');
-            $waiting = array_sum($this->waiting($companyId, $month));
-            if ($waiting) {
-                $this->refuse("$waiting item(s) are still waiting for a decision. Decide them first.");
-            }
+            $this->ensureNothingWaits($companyId, $month);
             $this->record($companyId, $month, 'lock', $note, $by);
         });
     }
@@ -92,6 +104,12 @@ class Closing
     public function isExported(int $companyId, CarbonInterface $month): bool
     {
         return $this->history($companyId, $month)->first()?->action === 'export';
+    }
+
+    /** What an approved payroll handoff belongs to: this closing of the month. Reopening it needs a new approval. */
+    public function handoffKey(int $companyId, CarbonInterface $month): string
+    {
+        return $month->format('Y-m').'#'.$this->history($companyId, $month)->firstWhere('action', 'lock')?->id;
     }
 
     /** Newest first. @return Collection<int, AttendanceClosing> */

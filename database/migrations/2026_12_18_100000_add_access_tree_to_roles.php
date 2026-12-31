@@ -34,6 +34,7 @@ return new class extends Migration
                         'name' => $name, 'slug' => 'super-admin', 'rank' => 100,
                         'permissions' => json_encode(Access::keys()),
                     ]);
+
                     continue;
                 }
                 $isEmployee = mb_strtolower($role->name) === 'employee';
@@ -42,7 +43,7 @@ return new class extends Migration
                     'rank' => $isEmployee ? 10 : 30,
                     'permissions' => json_encode(Access::fromLegacy(array_merge(
                         json_decode($role->permissions ?? '[]', true) ?: [],
-                        $isEmployee ? $defaults['employee']['permissions'] : [],
+                        $isEmployee ? $defaults['employee']['permissions'] ?? [] : [],
                     ))),
                 ]);
             }
@@ -51,7 +52,7 @@ return new class extends Migration
             if (! $hasAdmin) {
                 DB::table('roles')->insert([
                     'company_id' => $companyId, 'name' => $defaults['admin']['name'], 'slug' => 'admin', 'rank' => 50,
-                    'is_system' => false, 'permissions' => json_encode(Access::normalize($defaults['admin']['permissions'])),
+                    'is_system' => false, 'permissions' => json_encode(Access::normalize($defaults['admin']['permissions'] ?? [])),
                     'created_at' => now(), 'updated_at' => now(),
                 ]);
             } else {

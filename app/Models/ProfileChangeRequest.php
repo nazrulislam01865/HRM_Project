@@ -9,9 +9,7 @@ use App\Support\Access;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
-use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Str;
 
 class ProfileChangeRequest extends Model
 {
@@ -75,14 +73,12 @@ class ProfileChangeRequest extends Model
             ->values();
     }
 
-    /** An HR admin's own profile is checked by a Super Admin only: HR does not approve HR. */
-    public static function needsSuperAdmin(?User $requester): bool
-    {
-        return $requester && ! $requester->isSuperAdmin() && $requester->hasPermission('profile_changes.approve');
-    }
-
     protected static function booted(): void
     {
+        static::creating(function (self $request): void {
+            $routing = app(ApprovalRouting::class);
+            $routing->ensureOpen($request->company_id, $routing->profileProcess($request));
+        });
         static::created(function (self $request): void {
             // Sending the rejected information again settles the earlier rejection.
             $keys = collect($request->getAttribute('changes'))->pluck('key')->all();
@@ -102,33 +98,7 @@ class ProfileChangeRequest extends Model
             // The workflow is set to need no approval.
             if ($assignment?->status === 'approved') {
                 app(ProfileChangeDecision::class)->decide($request, 'approved', $keys, '', null, true);
-
-                return;
             }
-
-            // HR approvers (the default rule): only reviewers whose scope reaches this employee, never the employee themself.
-            // A Super Admin only when no one else can decide (for example, the request is from HR itself).
-            if ($assignment?->pool === 'hr' || $assignment?->resolved_as === 'nobody') {
-                $requester = $employee->user_id ? User::find($employee->user_id) : null;
-                $reviewers = User::firstLine(User::withPermission('profile_changes.approve', $request->company_id)
-                    ->filter(fn (User $u) => $u->is_active && $u->id !== $employee->user_id && Access::reaches($u, $employee, 'profile_changes')
-                    && (! self::needsSuperAdmin($requester) || $u->isSuperAdmin())));
-                foreach ($reviewers as $reviewer) {
-                    DatabaseNotification::forceCreate([
-                        'id' => (string) Str::uuid(), 'type' => 'profile-change-submitted',
-                        'notifiable_type' => User::class, 'notifiable_id' => $reviewer->id,
-                        'data' => [
-                            'title' => 'Profile change awaiting review',
-                            'body' => $employee->display_name.' submitted changes for review.',
-                            'action_url' => route('profile-changes'),
-                            'subject_type' => 'profile_change', 'subject_id' => $request->id,
-                        ],
-                    ]);
-                }
-            }
-
-            // Line Managers are not told about profile changes; they hear only about their team's leave.
-            // (When the rule routes the request to them, they get the approval notification above instead.)
         });
     }
 }

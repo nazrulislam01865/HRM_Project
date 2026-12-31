@@ -99,8 +99,8 @@ class ProfileChangeReview extends Component
         }
 
         $comment = trim($this->comment[$requestId] ?? '');
-        if ($decision === 'rejected' && $comment === '') {
-            $this->addError("comment.$requestId", 'A rejection comment is required.');
+        if ($comment === '') {
+            $this->addError("comment.$requestId", 'Write the reason for your decision first.');
 
             return;
         }
@@ -119,7 +119,12 @@ class ProfileChangeReview extends Component
             if ($keys === [] || ($this->rejecting[$requestId] ?? false)) {
                 continue;
             }
-            $this->apply($requestId, 'approved', $keys, '');
+            if (trim($this->comment[$requestId] ?? '') === '') {
+                $this->addError("comment.$requestId", 'Write the reason for your decision first.');
+
+                return;
+            }
+            $this->apply($requestId, 'approved', $keys, trim($this->comment[$requestId]));
             unset($this->selected[$requestId]);
         }
         $this->resetErrorBag();
@@ -130,9 +135,9 @@ class ProfileChangeReview extends Component
         $request = self::reviewable()->findOrFail($requestId);
         $routing = app(ApprovalRouting::class);
         $waiting = $routing->current('profile_changes', $request->id);
-        // A Super Admin may decide what was assigned to someone else; that ends it, and the log says so.
+        // A Super Admin may decide what was assigned to someone else; it approves this level only, and the log says so.
         $over = $waiting !== null && ! $routing->canDecide(auth()->user(), $waiting) && auth()->user()->isSuperAdmin();
-        app(ProfileChangeDecision::class)->decide($request, $decision, $keys, $comment, auth()->user(), final: $over);
+        app(ProfileChangeDecision::class)->decide($request, $decision, $keys, $comment, auth()->user(), override: $over);
     }
 
     /** Rejections the employee asked this user to look at again. */
@@ -208,16 +213,10 @@ class ProfileChangeReview extends Component
             ->where(fn ($q) => $q->whereNull('user_id')->orWhere('user_id', '!=', $user->id))->select('id');
 
         $query = ProfileChangeRequest::query()->whereIn('employee_id', $employees);
-        if (! $user->isSuperAdmin()) {
-            // A request routed to one person (their Reporting Manager, a role...) is decided by them, not by every HR approver.
-            $query->where(fn ($q) => $q
-                ->whereDoesntHave('assignment', fn ($a) => $a->where('status', 'pending')->where(fn ($w) => $w->whereNotNull('approver_id')->orWhere('pool', 'role')))
-                ->orWhereHas('assignment', fn ($a) => $a->where('status', 'pending')->where('approver_id', $user->id)));
-        }
-        if (! $user->isSuperAdmin()) {
-            // HR admins' own profiles are for a Super Admin to decide.
-            $hrAdmins = User::withPermission('profile_changes.approve', $user->company_id)->reject(fn ($u) => $u->isSuperAdmin())->pluck('id');
-            $query->whereNotIn('employee_id', Employee::whereIn('user_id', $hrAdmins)->select('id'));
+        if (! $user->isSuperAdmin() && $user->can('profile_changes.approve')) {
+            // Whoever approves sees only the waiting requests that are with them; Approval Monitoring shows the rest.
+            $mine = app(ApprovalRouting::class)->waitingFor($user)->where('workflow', 'profile_changes')->pluck('subject_id');
+            $query->where(fn ($q) => $q->where('status', '!=', 'pending')->orWhereIn('id', $mine));
         }
 
         return $query;

@@ -1,16 +1,26 @@
 <?php
 
 use App\Livewire\DocumentAssign;
+use App\Livewire\DocumentLibrary;
+use App\Livewire\DocumentMerge;
+use App\Livewire\DocumentRespond;
 use App\Livewire\DocumentReview;
 use App\Livewire\DocumentTemplateBuilder;
+use App\Livewire\DocumentTracking;
 use App\Livewire\EmployeeForm;
 use App\Livewire\ProfileChangeReview;
 use App\Livewire\ProfileEdit;
 use App\Livewire\ProfileView;
+use App\Mail\DocumentResponse;
 use App\Models\Company;
 use App\Models\EmployeeDocument;
 use App\Models\HrDocument;
 use App\Models\ProfileChangeRequest;
+use App\Services\DocumentService;
+use App\Support\DocxWriter;
+use App\Support\NotificationSync;
+use App\Support\SimpleXlsx;
+use Illuminate\Http\UploadedFile;
 use Livewire\Livewire;
 
 function makeTemplate(Company $company, string $title = 'NDA'): HrDocument
@@ -87,6 +97,7 @@ test('the owner accepts a document with a matching name; others cannot', functio
 test('assigning documents from the add employee form', function () {
     [$company, $dept, $pos] = companyWithStructure();
     $template = makeTemplate($company);
+    withoutApproval($company, 'onboarding');
     test()->actingAs(makeUser($company, ['employees.manage']));
 
     $form = Livewire::test(EmployeeForm::class)->set(validEmployee($dept, $pos))->set('documentIds', [$template->id]);
@@ -118,13 +129,13 @@ test('after submission education, employment and the ID document also need HR ap
     expect($employee->fresh()->profile->education[0]['institution'])->toBe('Old U');
 
     Livewire::test(ProfileEdit::class, ['employee' => $employee])->set('tab', 'documents')->set('reason', 'New passport')->set('idType', 'Passport')->set('idNumber', 'A123')
-        ->set('idDocument', Illuminate\Http\UploadedFile::fake()->create('new.pdf', 50, 'application/pdf'))->call('saveAndContinue')->assertHasNoErrors();
+        ->set('idDocument', UploadedFile::fake()->create('new.pdf', 50, 'application/pdf'))->call('saveAndContinue')->assertHasNoErrors();
     expect($employee->fresh()->profile->id_document_name)->toBe('old.pdf')->and(ProfileChangeRequest::count())->toBe(2);
 
-    test()->actingAs(makeUser($company, ['profile-changes.review']));
+    test()->actingAs(hrUser($company));
     foreach (ProfileChangeRequest::all() as $request) {
         $key = $request->changes[0]['key'];
-        Livewire::test(ProfileChangeReview::class)->set('selected', [$request->id => [$key]])->call('decide', $request->id, 'approved');
+        Livewire::test(ProfileChangeReview::class)->set('selected', [$request->id => [$key]])->set('comment.'.$request->id, 'Checked')->call('decide', $request->id, 'approved');
     }
 
     $profile = $employee->fresh()->profile;
@@ -139,7 +150,7 @@ test('a rejected ID document change deletes the pending upload', function () {
     $employee->profileRecord()->update(['submitted_at' => now()]);
     $request = ProfileChangeRequest::create(['company_id' => $company->id, 'employee_id' => $employee->id, 'reason' => 'r',
         'changes' => [['key' => 'id_document', 'label' => 'ID', 'current' => 'None', 'requested' => 'p.pdf', 'payload' => ['path' => 'id-documents/pending.pdf', 'name' => 'p.pdf'], 'decision' => 'pending']]]);
-    test()->actingAs(makeUser($company, ['profile-changes.review']));
+    test()->actingAs(hrUser($company));
 
     Livewire::test(ProfileChangeReview::class)->set('selected', [$request->id => ['id_document']])->set('comment.'.$request->id, 'Please redo.')->call('decide', $request->id, 'rejected');
     Storage::disk('local')->assertMissing('id-documents/pending.pdf');
@@ -185,7 +196,7 @@ test('assigning captures missing variables, drafts send nothing, and tracking re
     expect($row->status)->toBe('sent')->and($row->content)->toContain('$5,000 / month')->not->toContain('<script')
         ->and($me->notifications()->count())->toBe(1)->and(EmployeeDocument::count())->toBe(1);
 
-    $t = Livewire::test(\App\Livewire\DocumentTracking::class)->assertSee('Offer');
+    $t = Livewire::test(DocumentTracking::class)->assertSee('Offer');
     $t->call('remind', $row->id);
     expect($row->fresh()->reminded_at)->not->toBeNull()->and($me->notifications()->count())->toBe(2);
 
@@ -203,8 +214,8 @@ test('templates export to a Word file', function () {
     test()->actingAs(makeUser($company, ['documents.manage']));
     $doc = makeTemplate($company);
 
-    Livewire::test(\App\Livewire\DocumentLibrary::class)->call('download', $doc->id, 'docx')->assertFileDownloaded('nda.docx');
-    $bytes = app(\App\Services\DocumentService::class)->docx('NDA', '<p><b>Hello</b></p><ul><li>One</li></ul><table><tr><td>A</td></tr></table>', true);
+    Livewire::test(DocumentLibrary::class)->call('download', $doc->id, 'docx')->assertFileDownloaded('nda.docx');
+    $bytes = app(DocumentService::class)->docx('NDA', '<p><b>Hello</b></p><ul><li>One</li></ul><table><tr><td>A</td></tr></table>', true);
     expect(substr($bytes, 0, 2))->toBe('PK');
 });
 
@@ -227,7 +238,7 @@ test('an employee can sign with an uploaded signature, ask for clarification, an
     $employee = employeeFor($me, $company);
     $hr = makeUser($company, ['documents.manage']);
     test()->actingAs($hr);
-    [$row] = app(\App\Services\DocumentService::class)->assign(makeTemplate($company), $employee, null, null, ['due_at' => now()->addWeek()->toDateString()]);
+    [$row] = app(DocumentService::class)->assign(makeTemplate($company), $employee, null, null, ['due_at' => now()->addWeek()->toDateString()]);
 
     test()->actingAs($me);
     Livewire::test(DocumentReview::class, ['employeeDocument' => $row])->call('decline')->assertHasErrors('comment');
@@ -237,18 +248,18 @@ test('an employee can sign with an uploaded signature, ask for clarification, an
     // A clarification waits on HR: no reminders, only a reply reopens it.
     test()->actingAs($hr);
     test()->get("/documents/assignments/{$row->id}/respond")->assertOk()->assertSee('Is the start date right?');
-    Livewire::test(\App\Livewire\DocumentTracking::class)->call('bulkRemind');
+    Livewire::test(DocumentTracking::class)->call('bulkRemind');
     expect($row->fresh()->reminded_at)->toBeNull();
-    Livewire::test(\App\Livewire\DocumentRespond::class, ['employeeDocument' => $row->fresh()])->call('submit')->assertHasErrors('note');
-    Livewire::test(\App\Livewire\DocumentRespond::class, ['employeeDocument' => $row->fresh()])->set('note', 'Yes, 1 January.')->call('submit')->assertHasNoErrors();
-    \App\Support\NotificationSync::reconcile($hr);
+    Livewire::test(DocumentRespond::class, ['employeeDocument' => $row->fresh()])->call('submit')->assertHasErrors('note');
+    Livewire::test(DocumentRespond::class, ['employeeDocument' => $row->fresh()])->set('note', 'Yes, 1 January.')->call('submit')->assertHasNoErrors();
+    NotificationSync::reconcile($hr);
     expect($row->fresh()->state())->toBe('pending')->and($hr->unreadNotifications()->count())->toBe(0)
         ->and($row->messages()->pluck('kind')->all())->toBe(['clarification', 'reply']);
-    Mail::assertSent(\App\Mail\DocumentResponse::class);
+    Mail::assertSent(DocumentResponse::class);
 
     test()->actingAs($me);
     Livewire::test(DocumentReview::class, ['employeeDocument' => $row])->set('method', 'upload')->set('confirm', true)
-        ->set('signatureImage', Illuminate\Http\UploadedFile::fake()->image('sig.png', 300, 100))->call('accept')->assertHasNoErrors();
+        ->set('signatureImage', UploadedFile::fake()->image('sig.png', 300, 100))->call('accept')->assertHasNoErrors();
     $row->refresh();
     expect($row->signature_method)->toBe('upload')->and($row->signature_path)->not->toBeNull();
     test()->get("/employee-documents/{$row->id}/download")->assertOk();
@@ -261,7 +272,7 @@ test('acknowledgment letters need no signature and the HR Documents tab filters 
     test()->actingAs(makeUser($company, ['documents.manage']));
     $letter = HrDocument::withoutGlobalScopes()->create(['company_id' => $company->id, 'title' => 'Promotion Letter', 'category' => 'Promotion letter',
         'version' => '1.0', 'source' => 'text', 'content' => 'Congratulations {{employee_name}}, effective {{effective_date}}.']);
-    $service = app(\App\Services\DocumentService::class);
+    $service = app(DocumentService::class);
     [$promo] = $service->assign($letter, $employee, ['effective_date' => '2027-01-01'], null, ['requires_signature' => false]);
     $service->assign(makeTemplate($company), $employee);
 
@@ -293,7 +304,7 @@ test('HR can revise or withdraw a declined document', function () {
     $employee = employeeFor($me, $company);
     $hr = makeUser($company, ['documents.manage']);
     test()->actingAs($hr);
-    [$row] = app(\App\Services\DocumentService::class)->assign(makeTemplate($company), $employee);
+    [$row] = app(DocumentService::class)->assign(makeTemplate($company), $employee);
     $version = $row->version;
 
     test()->actingAs($me);
@@ -301,7 +312,7 @@ test('HR can revise or withdraw a declined document', function () {
     expect($row->fresh()->response_type)->toBe('decline')->and($row->fresh()->stateLabel())->toBe('Declined - Awaiting HR');
 
     test()->actingAs($hr);
-    Livewire::test(\App\Livewire\DocumentRespond::class, ['employeeDocument' => $row->fresh()])
+    Livewire::test(DocumentRespond::class, ['employeeDocument' => $row->fresh()])
         ->set('action', 'revised')->set('wording', '<p>Clause 2, corrected.</p>')->call('submit')->assertHasNoErrors();
     $row->refresh();
     expect($row->state())->toBe('pending')->and($row->content)->toContain('corrected')->and($row->version)->not->toBe($version);
@@ -309,7 +320,7 @@ test('HR can revise or withdraw a declined document', function () {
     test()->actingAs($me);
     Livewire::test(DocumentReview::class, ['employeeDocument' => $row])->set('comment', 'Still not right.')->call('decline', 'decline');
     test()->actingAs($hr);
-    Livewire::test(\App\Livewire\DocumentRespond::class, ['employeeDocument' => $row->fresh()])->set('action', 'withdrawn')->set('note', 'We will issue a new one.')->call('submit')->assertHasNoErrors();
+    Livewire::test(DocumentRespond::class, ['employeeDocument' => $row->fresh()])->set('action', 'withdrawn')->set('note', 'We will issue a new one.')->call('submit')->assertHasNoErrors();
     expect($row->fresh()->state())->toBe('revoked')->and($row->messages()->count())->toBe(4);
     test()->get("/documents/assignments/{$row->id}/respond")->assertNotFound();
 });
@@ -320,25 +331,25 @@ test('tracking shows a clarification, then that HR replied, with the conversatio
     $me = makeUser($company, ['profile.self']);
     $employee = employeeFor($me, $company);
     test()->actingAs($hr);
-    [$doc] = app(App\Services\DocumentService::class)->assign(makeTemplate($company), $employee);
+    [$doc] = app(DocumentService::class)->assign(makeTemplate($company), $employee);
 
     test()->actingAs($me);
-    Livewire::test(App\Livewire\DocumentReview::class, ['employeeDocument' => $doc->fresh()])
+    Livewire::test(DocumentReview::class, ['employeeDocument' => $doc->fresh()])
         ->set('comment', 'What does clause 3 mean?')->call('decline', 'clarification');
 
     test()->actingAs($hr);
-    $t = Livewire::test(App\Livewire\DocumentTracking::class)->set('grouped', false);
+    $t = Livewire::test(DocumentTracking::class)->set('grouped', false);
     $t->assertSee('Clarification Requested')->assertSee('Show conversation (1)')->assertDontSee('Asked for clarification');
     $t->call('toggleThread', $doc->id)->assertSee('Asked for clarification')->assertSee('Conversation with the employee');
 
-    Livewire::test(App\Livewire\DocumentRespond::class, ['employeeDocument' => $doc->fresh()])
+    Livewire::test(DocumentRespond::class, ['employeeDocument' => $doc->fresh()])
         ->set('action', 'reply')->set('note', 'It covers confidentiality.')->call('submit');
 
-    $t = Livewire::test(App\Livewire\DocumentTracking::class)->set('grouped', false);
+    $t = Livewire::test(DocumentTracking::class)->set('grouped', false);
     $t->assertSee('Pending Signature')->assertSee('HR replied')->assertSee('Show conversation (2)');
     $t->call('toggleThread', $doc->id)->assertSee('It covers confidentiality.');
-    Livewire::test(App\Livewire\DocumentTracking::class)->call('setTab', 'replied')->assertSee($employee->display_name)->assertSee('1 HR Replied');
-    Livewire::test(App\Livewire\DocumentTracking::class)->call('setTab', 'responses')->assertDontSee($employee->display_name);
+    Livewire::test(DocumentTracking::class)->call('setTab', 'replied')->assertSee($employee->display_name)->assertSee('1 HR Replied');
+    Livewire::test(DocumentTracking::class)->call('setTab', 'responses')->assertDontSee($employee->display_name);
 });
 test('HR can move an unsigned assignment to draft or revoke it, and both show under Drafts / Revoked', function () {
     Mail::fake();
@@ -346,18 +357,18 @@ test('HR can move an unsigned assignment to draft or revoke it, and both show un
     $hr = makeUser($company, ['documents.manage']);
     $me = makeUser($company, ['profile.self']);
     $employee = employeeFor($me, $company);
-    $service = app(App\Services\DocumentService::class);
+    $service = app(DocumentService::class);
     [$toDraft] = $service->assign(makeTemplate($company, 'NDA'), $employee);
     [$toRevoke] = $service->assign(makeTemplate($company, 'Handbook'), $employee);
     test()->actingAs($hr);
 
-    Livewire::test(App\Livewire\DocumentTracking::class)->call('moveToDraft', $toDraft->id);
-    Livewire::test(App\Livewire\DocumentTracking::class)->call('revoke', $toRevoke->id);
+    Livewire::test(DocumentTracking::class)->call('moveToDraft', $toDraft->id);
+    Livewire::test(DocumentTracking::class)->call('revoke', $toRevoke->id);
 
     expect($toDraft->fresh()->status)->toBe('draft')->and($toRevoke->fresh()->status)->toBe('revoked');
     expect($employee->documents()->count())->toBe(0);
 
-    Livewire::test(App\Livewire\DocumentTracking::class)->set('grouped', false)->call('setTab', 'drafts')
+    Livewire::test(DocumentTracking::class)->set('grouped', false)->call('setTab', 'drafts')
         ->assertSee('NDA')->assertSee('Handbook')->assertSee('Draft')->assertSee('Revoked');
 });
 
@@ -366,11 +377,11 @@ test('a signed document cannot be moved to draft or revoked', function () {
     $company = Company::create(['name' => 'A', 'code' => 'A']);
     $hr = makeUser($company, ['documents.manage']);
     $employee = employeeFor(makeUser($company, ['profile.self']), $company);
-    [$doc] = app(App\Services\DocumentService::class)->assign(makeTemplate($company), $employee);
+    [$doc] = app(DocumentService::class)->assign(makeTemplate($company), $employee);
     $doc->update(['accepted_at' => now()]);
     test()->actingAs($hr);
 
-    Livewire::test(App\Livewire\DocumentTracking::class)->call('moveToDraft', $doc->id)->assertNotFound();
+    Livewire::test(DocumentTracking::class)->call('moveToDraft', $doc->id)->assertNotFound();
 });
 
 test('library assign modal assigns several templates to one employee', function () {
@@ -381,7 +392,7 @@ test('library assign modal assigns several templates to one employee', function 
     $needsSalary = HrDocument::withoutGlobalScopes()->create(['company_id' => $company->id, 'title' => 'Offer', 'category' => 'Offer letter', 'version' => '1.0', 'source' => 'text', 'content' => 'Pay {{offered_salary}}']);
     test()->actingAs(makeUser($company, ['documents.manage']));
 
-    $c = Livewire::test(\App\Livewire\DocumentLibrary::class)->call('openAssign', $nda->id)->assertSet('assignIds', [(string) $nda->id]);
+    $c = Livewire::test(DocumentLibrary::class)->call('openAssign', $nda->id)->assertSet('assignIds', [(string) $nda->id]);
     $c->set('assignIds', [(string) $nda->id, (string) $policy->id])->set('assignEmployeeId', $employee->id)->call('assignDocuments')->assertHasNoErrors()->assertRedirect(route('documents.tracking'));
     expect(EmployeeDocument::where('employee_id', $employee->id)->pluck('title')->sort()->values()->all())->toBe(['NDA', 'Policy'])
         ->and(EmployeeDocument::first()->due_at->toDateString())->toBe(now()->addDays(7)->toDateString());
@@ -399,23 +410,23 @@ test('create new version copies a template as a draft with the next version', fu
     $doc->update(['version' => '1.3']);
     test()->actingAs(makeUser($company, ['documents.manage']));
 
-    Livewire::test(\App\Livewire\DocumentLibrary::class)->call('createVersion', $doc->id);
+    Livewire::test(DocumentLibrary::class)->call('createVersion', $doc->id);
     $copy = HrDocument::where('id', '!=', $doc->id)->first();
     expect($copy->version)->toBe('1.4')->and($copy->status)->toBe('draft')->and($doc->fresh()->version)->toBe('1.3');
-    expect(\App\Livewire\DocumentLibrary::nextVersion('2'))->toBe('3')->and(\App\Livewire\DocumentLibrary::nextVersion('v1.0'))->toBe('v1.1');
+    expect(DocumentLibrary::nextVersion('2'))->toBe('3')->and(DocumentLibrary::nextVersion('v1.0'))->toBe('v1.1');
 });
 
 test('merge word template fills placeholders by hand or from excel and assigns the files', function () {
-    \Illuminate\Support\Facades\Storage::fake('local');
+    Illuminate\Support\Facades\Storage::fake('local');
     $company = Company::create(['name' => 'A', 'code' => 'A']);
     $first = employeeFor(makeUser($company, ['profile.self']), $company);
     $second = employeeFor(makeUser($company, ['profile.self']), $company, 'EMP-002');
     test()->actingAs(makeUser($company, ['documents.manage']));
 
-    $docx = \App\Support\DocxWriter::make('A | OFFER', 'Offer', '<p>Dear {{employee_name}},</p><p>Salary: {{ offered_salary }}</p>');
-    $word = fn () => \Illuminate\Http\UploadedFile::fake()->createWithContent('offer-letter.docx', $docx);
+    $docx = DocxWriter::make('A | OFFER', 'Offer', '<p>Dear {{employee_name}},</p><p>Salary: {{ offered_salary }}</p>');
+    $word = fn () => UploadedFile::fake()->createWithContent('offer-letter.docx', $docx);
 
-    $c = Livewire::test(\App\Livewire\DocumentMerge::class)->call('show')->set('wordFile', $word())
+    $c = Livewire::test(DocumentMerge::class)->call('show')->set('wordFile', $word())
         ->assertSet('keys', ['employee_name', 'offered_salary'])->assertSet('title', 'Offer Letter');
     $c->set('employeeId', $first->id)->assertSet('values.employee_name', $first->display_name)
         ->call('assignGenerated')->assertHasErrors('values.offered_salary');
@@ -425,22 +436,22 @@ test('merge word template fills placeholders by hand or from excel and assigns t
     $assignment = EmployeeDocument::where('employee_id', $first->id)->firstOrFail();
     $zip = new ZipArchive;
     $tmp = tempnam(sys_get_temp_dir(), 't');
-    file_put_contents($tmp, \Illuminate\Support\Facades\Storage::disk('local')->get($assignment->file_path));
+    file_put_contents($tmp, Illuminate\Support\Facades\Storage::disk('local')->get($assignment->file_path));
     $zip->open($tmp);
     $xml = $zip->getFromName('word/document.xml');
     $zip->close();
     expect($xml)->toContain('Dear '.$first->display_name)->toContain('Salary: 30000')->not->toContain('{{')
         ->and($assignment->source)->toBe('file')->and($assignment->values['offered_salary'])->toBe('30000');
 
-    $xlsx = \App\Support\SimpleXlsx::write([['employee_code', 'offered_salary'], [$second->employee_code, '45000']]);
-    Livewire::test(\App\Livewire\DocumentMerge::class)->call('show')->set('wordFile', $word())->set('mode', 'excel')
-        ->set('excelFile', \Illuminate\Http\UploadedFile::fake()->createWithContent('data.xlsx', $xlsx))->assertHasNoErrors()
+    $xlsx = SimpleXlsx::write([['employee_code', 'offered_salary'], [$second->employee_code, '45000']]);
+    Livewire::test(DocumentMerge::class)->call('show')->set('wordFile', $word())->set('mode', 'excel')
+        ->set('excelFile', UploadedFile::fake()->createWithContent('data.xlsx', $xlsx))->assertHasNoErrors()
         ->call('generatePreview')->assertSee('Salary: 45000')->set('category', 'Offer letter')->call('assignGenerated')->assertHasNoErrors();
     expect(EmployeeDocument::where('employee_id', $second->id)->first()->values['offered_salary'])->toBe('45000');
 
-    $bad = \App\Support\SimpleXlsx::write([['employee_code', 'offered_salary'], ['NOPE-1', '1']]);
-    Livewire::test(\App\Livewire\DocumentMerge::class)->call('show')->set('wordFile', $word())->set('mode', 'excel')
-        ->set('excelFile', \Illuminate\Http\UploadedFile::fake()->createWithContent('data.xlsx', $bad))->assertHasErrors('excelFile');
+    $bad = SimpleXlsx::write([['employee_code', 'offered_salary'], ['NOPE-1', '1']]);
+    Livewire::test(DocumentMerge::class)->call('show')->set('wordFile', $word())->set('mode', 'excel')
+        ->set('excelFile', UploadedFile::fake()->createWithContent('data.xlsx', $bad))->assertHasErrors('excelFile');
 });
 
 test('current breadcrumb is shown in dark text', function () {

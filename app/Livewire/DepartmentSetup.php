@@ -37,13 +37,13 @@ class DepartmentSetup extends Component
 
     public bool $isActive = true;
 
-    #[RequiresPermission('org_structure.create', 'org_structure.update')]
+    #[RequiresPermission('org_structure.create', 'department_heads.update')]
     public function open(?int $id = null): void
     {
         $this->resetValidation();
         $this->editingId = $id;
         $d = $id ? Department::findOrFail($id) : null;
-        abort_unless($id ? auth()->user()->can('org_structure.update') : auth()->user()->can('org_structure.create'), 403);
+        abort_unless($id ? auth()->user()->can('department_heads.update') : auth()->user()->can('org_structure.create'), 403);
         $this->name = $d?->name ?? '';
         $this->code = $d?->code ?? Department::suggestCode();
         $this->location = (string) $d?->location;
@@ -59,12 +59,12 @@ class DepartmentSetup extends Component
         $this->panel = false;
     }
 
-    #[RequiresPermission('org_structure.create', 'org_structure.update')]
+    #[RequiresPermission('org_structure.create', 'department_heads.update')]
     public function save(): void
     {
         $companyId = auth()->user()->company_id;
         $d = $this->editingId ? Department::findOrFail($this->editingId) : null;
-        abort_unless($d ? auth()->user()->can('org_structure.update') : auth()->user()->can('org_structure.create'), 403);
+        abort_unless($d ? auth()->user()->can('department_heads.update') : auth()->user()->can('org_structure.create'), 403);
         $person = Rule::exists('employees', 'id')->where('company_id', $companyId);
         $this->validate([
             'name' => ['required', 'string', 'max:100', Rule::unique('departments', 'name')->where('company_id', $companyId)->ignore($d?->id)],
@@ -76,6 +76,10 @@ class DepartmentSetup extends Component
 
         $data = ['name' => trim($this->name), 'code' => strtoupper(trim($this->code)), 'location' => trim($this->location) ?: null,
             'head_id' => $this->headId, 'backup_head_id' => $this->backupId, 'sync_approvals' => $this->syncApprovals, 'is_active' => $this->isActive];
+        // Changing the department itself belongs to "Departments & positions".
+        if ($d && ! auth()->user()->can('org_structure.update')) {
+            $data = array_diff_key($data, array_flip(['name', 'code', 'location', 'is_active']));
+        }
         $before = $d ? $d->only(['head_id', 'backup_head_id', 'sync_approvals', 'is_active']) : [];
         $d ? $d->update($data) : $d = Department::create($data);
         $names = fn ($id) => $id ? Employee::withoutGlobalScopes()->find($id)?->display_name : null;

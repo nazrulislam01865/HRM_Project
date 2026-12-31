@@ -42,9 +42,9 @@
                 <a href="{{ route('employees.show', $employee) }}" wire:navigate class="btn-primary">View Profile</a>
             @endif
             @if ($mode === 'view')
-                @can('work_details.update')
+                @if (auth()->user()->can('work_details.update') && \App\Support\Access::reaches(auth()->user(), $employee, 'work_details', 'work_details.update'))
                     <a href="{{ route('employees.work', $employee) }}" wire:navigate class="btn">Edit work details</a>
-                @endcan
+                @endif
                 @can('add_employee.invite')
                     @if (! $employee->user_id && ! $isOwner)
                         <button type="button" wire:click="invite" wire:loading.attr="disabled" wire:target="invite" class="btn-primary"

@@ -68,11 +68,13 @@
                                     <td class="td" data-label="Status"><span @class(['badge', 'bg-emerald-100 text-emerald-800' => $d->is_active, 'bg-slate-200 text-slate-600' => ! $d->is_active])>{{ $d->is_active ? 'Active' : 'Inactive' }}</span></td>
                                     <td class="td stack-actions">
                                         <div class="flex items-center justify-end gap-2">
-                                            @can('org_structure.update')
+                                            @can('department_heads.update')
                                                 <button type="button" wire:click="open({{ $d->id }})" class="inline-flex items-center gap-1 whitespace-nowrap text-sm font-medium text-[var(--brand)] hover:underline" aria-label="Edit {{ $d->name }}">
                                                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/></svg>
                                                     Edit
                                                 </button>
+                                                @endcan
+                                                @can('org_structure.update')
                                                 <x-row-menu :label="'More actions for '.$d->name">
                                                     <button type="button" wire:click="setStatus([{{ $d->id }}], {{ $d->is_active ? 'false' : 'true' }})" role="menuitem" class="block w-full px-3 py-2 text-left hover:bg-slate-50">{{ $d->is_active ? 'Switch off' : 'Switch on' }}</button>
                                                 </x-row-menu>

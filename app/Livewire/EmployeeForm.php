@@ -11,8 +11,10 @@ use App\Models\Position;
 use App\Models\User;
 use App\Rules\PersonName;
 use App\Rules\PhoneNumber;
+use App\Services\ApprovalRouting;
 use App\Services\DocumentService;
-use App\Services\EmployeeInvitation;
+use App\Services\ProcessRequests;
+use App\Support\Access;
 use App\Support\RequiresPermission;
 use App\Support\SafeHtml;
 use Illuminate\Support\Str;
@@ -393,10 +395,11 @@ class EmployeeForm extends Component
     {
         abort_unless($this->editingId && auth()->user()->can('work_details.update'), 403);
         $employee = Employee::findOrFail($this->editingId);
+        abort_unless(Access::reaches(auth()->user(), $employee, 'work_details', 'work_details.update'), 403);
         $this->workEmail = strtolower(trim($this->workEmail));
         $this->validate($this->workRules(), ['reportingManagerId.exists' => 'The reporting manager must be in the same department.'], $this->workAttributes());
 
-        $employee->fill([
+        $attributes = [
             'first_name' => trim($this->firstName), 'last_name' => trim($this->lastName),
             'display_name' => trim($this->firstName).' '.trim($this->lastName),
             'work_email' => $this->workEmail, 'department_id' => $this->departmentId, 'position_id' => $this->positionId,
@@ -408,20 +411,34 @@ class EmployeeForm extends Component
                 '3', '7', '10', '14' => (int) $this->deadlineChoice,
                 default => (int) $this->customDays,
             },
-        ]);
-        if (in_array($employee->status, ['pre_join', 'active'], true)) {
-            $employee->status = $this->joinDate > now()->toDateString() ? 'pre_join' : 'active';
+        ];
+        $employee->fill($attributes);
+        $changes = $this->workChanges($employee);
+        $employee->refresh();
+        if (! $changes) {
+            session()->flash('status', 'Nothing changed.');
+        } else {
+            // Kept until it is approved, or made at once when this process needs no approval.
+            $request = app(ProcessRequests::class)->submit('employment_change', 'Work details of '.$employee->display_name, $employee, ['attributes' => $attributes, 'changes' => $changes], $employee->id);
+            session()->flash('status', $request->status === 'approved' ? 'Work details updated.' : 'Sent for approval. The work details change once it is approved.');
         }
-        $changed = array_keys($employee->getDirty());
-        $employee->save();
-        // The login follows the work email and name.
-        $employee->user?->update(['email' => $employee->work_email, 'name' => $employee->display_name]);
-        if ($changed) {
-            AuditLog::record('Employee work details updated', 'Employee', $employee->employee_code.' '.$employee->display_name, ['fields' => $changed]);
-        }
-        session()->flash('status', $changed ? 'Work details updated.' : 'Nothing changed.');
 
         return $this->redirectRoute('employees.show', $employee, navigate: true);
+    }
+
+    /** What the form changes, in words, for the approver. @return array<int, array{label: string, from: string, to: string}> */
+    private function workChanges(Employee $employee): array
+    {
+        $names = ['department_id' => Department::class, 'position_id' => Position::class, 'reporting_manager_id' => Employee::class];
+        $say = fn (string $field, $value) => match (true) {
+            $value === null || $value === '' => '',
+            isset($names[$field]) => (string) ($names[$field]::withoutGlobalScopes()->find($value)?->{$field === 'reporting_manager_id' ? 'display_name' : 'name'}),
+            $value instanceof \DateTimeInterface => $value->format('d M Y'),
+            default => (string) $value,
+        };
+
+        return collect(array_keys($employee->getDirty()))->reject(fn ($f) => $f === 'display_name')->map(fn ($f) => ['label' => ucfirst(str_replace(['_id', '_'], ['', ' '], $f)),
+            'from' => $say($f, $employee->getOriginal($f)), 'to' => $say($f, $employee->{$f})])->values()->all();
     }
 
     #[RequiresPermission('add_employee.create')]
@@ -429,6 +446,7 @@ class EmployeeForm extends Component
     {
         abort_if($this->editingId, 403);
         $companyId = auth()->user()->company_id;
+        app(ApprovalRouting::class)->ensureOpen($companyId, 'onboarding');
 
         $this->workEmail = strtolower(trim($this->workEmail));
 
@@ -479,7 +497,7 @@ class EmployeeForm extends Component
         AuditLog::record('Employee added', 'Employee', $employee->employee_code.' '.$employee->display_name);
         $message = 'Employee added.';
         if ($this->createLogin) {
-            $message .= ' '.app(EmployeeInvitation::class)->invite($employee);
+            $message .= ' '.app(ProcessRequests::class)->onboard($employee);
         }
 
         // Ticked documents were reviewed in this form (details, wording, due date, signing); they go out now.
@@ -525,7 +543,7 @@ class EmployeeForm extends Component
             $message .= ' '.implode(', ', $waiting).' will be sent automatically once '.$employee->first_name.' submits their profile, because '.(count($waiting) === 1 ? 'it needs' : 'they need').' details only they can give.';
         }
         if ($drafted) {
-            $message .= ' '.implode(', ', $drafted).' '.(count($drafted) === 1 ? 'is' : 'are').' on hold because '.$employee->first_name.' has no login yet. '.(count($drafted) === 1 ? 'It goes' : 'They go').' out when you use “Invite to portal” on their profile.';
+            $message .= ' '.implode(', ', $drafted).' '.(count($drafted) === 1 ? 'is' : 'are').' on hold because '.$employee->first_name.' has no login yet. '.(count($drafted) === 1 ? 'It goes' : 'They go').' out when the login is created.';
         }
         if ($failed) {
             $message .= ' Could not send: '.implode(', ', $failed).'. Assign '.(count($failed) === 1 ? 'it' : 'them').' from HR Document Library > Assign Document.';

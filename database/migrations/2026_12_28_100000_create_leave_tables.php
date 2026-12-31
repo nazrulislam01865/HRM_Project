@@ -165,7 +165,7 @@ return new class extends Migration
         // Companies that already exist: give their built-in roles the new keys.
         foreach (['admin', 'line-manager', 'employee'] as $slug) {
             $def = config("access.roles.$slug");
-            $new = array_values(array_filter($def['permissions'], fn ($k) => str_starts_with($k, 'my_leave.') || str_starts_with($k, 'leave_') || str_starts_with($k, 'balance_')));
+            $new = array_values(array_filter($def['permissions'] ?? [], fn ($k) => str_starts_with($k, 'my_leave.') || str_starts_with($k, 'leave_') || str_starts_with($k, 'balance_')));
             foreach (DB::table('roles')->where('slug', $slug)->get() as $role) {
                 $scopes = json_decode($role->scopes ?? '[]', true) ?: [];
                 $scopes += array_intersect_key($def['scopes'] ?? [], ['leave_requests' => 1, 'leave_balances' => 1]);

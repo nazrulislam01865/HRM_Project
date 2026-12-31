@@ -142,12 +142,11 @@
 
                 @error("selected.$request->id") <p class="error mt-2">{{ $message }}</p> @enderror
 
-                @if ($isRejecting)
+                @if ($canDecide && ($isRejecting || $picked !== []))
                     <div class="mt-3">
-                        <label class="label">Rejection Comment <span class="text-red-600">*</span></label>
-                        <p class="mb-1 text-xs text-slate-500">Mandatory when rejecting selected changes</p>
+                        <label class=\"label\">Reason <span class="text-red-600">*</span></label>
                         <textarea wire:model.live.debounce.400ms="comment.{{ $request->id }}" rows="2" class="input"
-                                  placeholder="Explain what's missing or wrong, so the employee knows what to fix."></textarea>
+                                  placeholder="Why you approve or reject it. The employee can read this."></textarea>
                         @error("comment.$request->id") <p class="error">{{ $message }}</p> @enderror
                     </div>
                 @endif

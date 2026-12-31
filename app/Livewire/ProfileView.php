@@ -4,7 +4,7 @@ namespace App\Livewire;
 
 use App\Models\Employee;
 use App\Models\User;
-use App\Services\EmployeeInvitation;
+use App\Services\ProcessRequests;
 use App\Support\Access;
 use App\Support\BackLink;
 use App\Support\RequiresPermission;
@@ -50,7 +50,7 @@ class ProfileView extends Component
 
             return;
         }
-        session()->flash('status', 'Invited '.$employee->display_name.' to the portal. '.app(EmployeeInvitation::class)->invite($employee));
+        session()->flash('status', app(ProcessRequests::class)->onboard($employee));
         $this->employee = $employee->fresh();
         $this->redirectRoute('employees.show', $this->employee, navigate: true);
     }

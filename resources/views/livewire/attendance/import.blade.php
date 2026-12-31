@@ -32,7 +32,7 @@
             </div>
             @if ($unknown->isNotEmpty())
                 <div class="border-t border-slate-200 p-5"><h3 class="mb-1 font-semibold text-slate-900">Numbers nobody is linked to</h3>
-                    @can('attendance_setup.update')
+                    @can('attendance_devices.update')
                         <p class="mb-3 text-sm text-slate-600">Choose who each number belongs to. It is remembered for this terminal.</p>
                         <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                             @foreach ($unknown->take(60) as $number)

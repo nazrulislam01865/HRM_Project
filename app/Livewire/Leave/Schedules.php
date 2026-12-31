@@ -9,6 +9,8 @@ use Illuminate\Database\Eloquent\Model;
 /** LA-03: working days and hours. */
 class Schedules extends SetupPage
 {
+    protected string $branch = 'work_schedules';
+
     protected function model(): string
     {
         return WorkSchedule::class;

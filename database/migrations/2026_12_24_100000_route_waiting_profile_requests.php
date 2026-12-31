@@ -15,8 +15,8 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // Routing needs columns added later: on a new install 2026_12_30_100000 does this instead.
-        if (! Schema::hasColumn('approval_assignments', 'route')) {
+        // Routing needs columns added later: on a new install 2026_12_31_120000 does this instead.
+        if (! Schema::hasColumn('approval_assignments', 'process')) {
             return;
         }
         $routing = app(ApprovalRouting::class);

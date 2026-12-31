@@ -15,7 +15,11 @@ use Illuminate\Support\Str;
 /** LA-13: grace, required hours and the half-day minimum. */
 class Policies extends SetupPage
 {
-    protected string $branch = 'attendance_setup';
+    protected string $branch = 'attendance_policies';
+
+    protected ?string $process = 'attendance_policy';
+
+    protected string $record = 'attendance_policy';
 
     public ?int $tryId = null;
 

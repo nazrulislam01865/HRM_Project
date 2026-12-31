@@ -3,7 +3,6 @@
 use App\Livewire\EmployeeDirectory;
 use App\Livewire\Login;
 use App\Livewire\ProfileView;
-use App\Livewire\UserManager;
 use App\Models\AuditLog;
 use App\Models\Company;
 use App\Models\Employee;
@@ -12,10 +11,12 @@ use App\Models\HrDocument;
 use App\Models\Role;
 use App\Models\SentEmail;
 use App\Models\User;
+use App\Services\AccessControl;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
 /** A company with a Super Admin, an Admin and an employee, each with a record. */
@@ -36,7 +37,7 @@ function removalCompany(string $code = 'RM'): array
 }
 
 test('an Admin archives an employee: hidden, signed out, restorable, but may not delete', function () {
-    [, , [$admin], [$user, $employee]] = removalCompany();
+    [, [$super], [$admin], [$user, $employee]] = removalCompany();
     $this->actingAs($admin);
 
     Livewire::test(EmployeeDirectory::class)->assertSee('Zubair Quill')
@@ -50,7 +51,7 @@ test('an Admin archives an employee: hidden, signed out, restorable, but may not
     Livewire::test(EmployeeDirectory::class)->assertDontSee('Zubair Quill')->set('status', 'archived')->assertSee('Zubair Quill');
     $this->get(route('employees.show', $employee))->assertOk()->assertSee('Archived.');
     // The login cannot be switched back on around the archive.
-    Livewire::test(UserManager::class)->call('toggleActive', $user->id);
+    expect(fn () => app(AccessControl::class)->setLogin($user->fresh(), true, $super))->toThrow(ValidationException::class);
     expect($user->fresh()->is_active)->toBeFalse();
 
     Livewire::test(EmployeeDirectory::class)->call('askDelete', $employee->id)->assertForbidden();

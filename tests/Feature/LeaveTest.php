@@ -85,7 +85,7 @@ test('a request holds days, goes to the line manager and then HR, and the last a
         ->and(ApprovalAssignment::where('workflow', 'leave_requests')->first()->approver_id)->toBe($c['managerUser']->id);
 
     test()->actingAs($c['managerUser']);
-    Livewire::test(MyApprovals::class)->assertSee('Casual Leave')->call('approve', ApprovalAssignment::first()->id);
+    Livewire::test(MyApprovals::class)->assertSee('Casual Leave')->set('comment.a'.ApprovalAssignment::first()->id, 'Fine')->call('approve', ApprovalAssignment::first()->id);
 
     // The manager agreed; HR has the last word, and the days stay on hold until then.
     $second = ApprovalAssignment::latest('id')->first();
@@ -93,7 +93,7 @@ test('a request holds days, goes to the line manager and then HR, and the last a
         ->and(bal($c))->toMatchArray(['used' => 0.0, 'pending' => 2.0])
         ->and(fn () => app(LeaveRequests::class)->decide($r->id, true, '', $c['managerUser']))->toThrow(HttpException::class);
     test()->actingAs($c['hr']);
-    Livewire::test(MyApprovals::class)->call('approve', $second->id);
+    Livewire::test(MyApprovals::class)->set('comment.a'.$second->id, 'Fine')->call('approve', $second->id);
 
     expect($r->fresh()->status)->toBe('approved')
         ->and(bal($c))->toMatchArray(['used' => 2.0, 'pending' => 0.0, 'available' => 8.0]);
@@ -137,34 +137,49 @@ test('overlaps, too few days and nobody else deciding are refused', function () 
 
     // HR is not the assigned approver.
     test()->actingAs($c['hr']);
-    Livewire::test(Leave\TeamRequests::class)->call('decide', $r->id, true)->assertForbidden();
+    Livewire::test(Leave\TeamRequests::class)->set('note.'.$r->id, 'Fine')->call('decide', $r->id, true)->assertForbidden();
 });
 
-test('without a manager HR decides, and the leave of HR goes to a Super Admin', function () {
+/** Approve a leave request at every level, as a Super Administrator in place of each approver. */
+function grantLeave(LeaveRequest $request): void
+{
+    $super = User::superAdmins($request->company_id)->first();
+    while ($request->fresh()->status === 'pending') {
+        app(LeaveRequests::class)->decide($request->id, true, 'Fine', $super, true);
+    }
+}
+
+test('without a manager the department head decides, and nobody approves their own leave', function () {
     $c = leaveCompany();
+    [$headUser, $head] = person($c, 'department-manager');
+    $c['staff']->department()->update(['head_id' => $head->id]);
     $c['staff']->update(['reporting_manager_id' => null]);
     test()->actingAs($c['staffUser']);
     ask($c, '2026-02-10');
-    expect(ApprovalAssignment::first()->pool)->toBe('hr');
+    expect(ApprovalAssignment::first()->approver_id)->toBe($headUser->id)->and(ApprovalAssignment::first()->used_fallback)->toBeTrue();
 
     $hrEmployee = $c['staff']->replicate()->fill(['user_id' => $c['hr']->id, 'employee_code' => 'E-HR', 'work_email' => 'hr@x.com']);
     $hrEmployee->save();
     app(Entitlements::class)->run(only: $hrEmployee);
     test()->actingAs($c['hr']);
-    ask($c, '2026-02-11', who: $hrEmployee);
-    expect(ApprovalAssignment::latest('id')->first()->approver_id)->toBe($c['super']->id);
+    $own = ask($c, '2026-02-11', who: $hrEmployee);
+    app(LeaveRequests::class)->decide($own->id, true, 'Fine', $headUser);
+    // The only HR Administrator is the one who asked, so level 2 is on hold.
+    expect(ApprovalAssignment::latest('id')->first()->isBlocked())->toBeTrue()->and($own->fresh()->status)->toBe('pending');
 });
 
-test('a balance adjustment changes nothing until a Super Admin approves it', function () {
+test('a balance adjustment changes nothing until it is approved', function () {
     $c = leaveCompany();
+    [$hr2] = person($c, 'admin');
     test()->actingAs($c['hr']);
     Livewire::test(Leave\Adjustments::class)
         ->set(['employeeId' => $c['staff']->id, 'typeId' => $c['casual']->id, 'days' => 1.5, 'reason' => 'Worked a holiday'])
         ->call('save')->assertHasNoErrors();
     expect(bal($c)['available'])->toBe(10.0);
 
-    test()->actingAs($c['super']);
-    Livewire::test(MyApprovals::class)->call('approve', ApprovalAssignment::first()->id);
+    test()->actingAs($hr2);
+    $id = ApprovalAssignment::first()->id;
+    Livewire::test(MyApprovals::class)->set('comment.a'.$id, 'Fine')->call('approve', $id);
     expect(bal($c)['available'])->toBe(11.5)->and(BalanceAdjustment::first()->status)->toBe('approved');
 });
 
@@ -208,20 +223,20 @@ test('the setup forms save', function () {
 
 test('a delegation that follows leave covers exactly the days of approved leave', function () {
     $c = leaveCompany();
-    $cover = User::factory()->create(['company_id' => $c['company']->id, 'role_id' => $c['managerUser']->role_id]);
+    $cover = User::factory()->create(['company_id' => $c['company']->id, 'role_id' => $c['hr']->role_id]);
     test()->actingAs($c['super']);
-    Livewire::test(ApprovalDelegations::class)->call('open')->set('approverId', $c['managerUser']->id)->set('delegateId', $cover->id)->set('syncLeave', true)->call('save')->assertHasNoErrors();
+    Livewire::test(ApprovalDelegations::class)->call('open')->set('approverId', $c['managerUser']->id)->set('delegateId', $cover->id)->set('syncLeave', true)->set('reason', 'Covers every leave')->call('save')->assertHasNoErrors();
     $rule = ApprovalDelegation::sole();
     expect($rule->ends_on)->toBeNull()->and($rule->state())->toBe('standby');
 
     test()->actingAs($c['managerUser']);
     $away = ask($c, '2026-02-10', '2026-02-11', $c['manager']);
     test()->actingAs($c['super']);
-    app(LeaveRequests::class)->decide($away->id, true, 'Fine', $c['super'], true);
+    grantLeave($away);
     expect($rule->state())->toBe('scheduled')->and(ApprovalDelegation::current()->count())->toBe(0)
         ->and($cover->notifications()->get()->pluck('data.title'))->toContain('You are covering for '.$c['managerUser']->name)
         ->and($c['managerUser']->notifications()->get()->pluck('data.title'))->not->toContain('Arrange cover for your approvals');
-    test()->get(route('delegations'))->assertOk()->assertSee('Follows approved leave');
+    test()->get(route('delegations'))->assertOk()->assertSee('whenever they are on approved leave');
 
     test()->actingAs($c['staffUser']);
     ask($c, '2026-02-20');

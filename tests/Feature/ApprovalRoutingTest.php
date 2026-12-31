@@ -3,6 +3,7 @@
 use App\Livewire\ApprovalDelegations;
 use App\Livewire\DepartmentSetup;
 use App\Livewire\DocumentAssign;
+use App\Livewire\EmployeeAccess;
 use App\Livewire\EmployeeDirectory;
 use App\Livewire\EmployeeForm;
 use App\Livewire\MyApprovals;
@@ -10,8 +11,6 @@ use App\Livewire\ProfileChangeReview;
 use App\Livewire\RejectedChanges;
 use App\Livewire\ReportingLines;
 use App\Livewire\RoleManager;
-use App\Livewire\SlaPolicies;
-use App\Livewire\UserManager;
 use App\Models\ApprovalAssignment;
 use App\Models\ApprovalDelegation;
 use App\Models\ApprovalRule;
@@ -23,11 +22,9 @@ use App\Models\Position;
 use App\Models\ProfileChangeRequest;
 use App\Models\ReportingLineChange;
 use App\Models\Role;
-use App\Models\SlaEvent;
-use App\Models\SlaPolicy;
 use App\Models\User;
 use App\Models\UserRole;
-use App\Services\AccessApprovals;
+use App\Services\AccessControl;
 use App\Services\ApprovalRouting;
 use App\Services\SlaEngine;
 use App\Support\Access;
@@ -73,32 +70,31 @@ test('the approver chain goes line manager, cover, HOD, then HR, and skips peopl
         'starts_on' => today(), 'ends_on' => today()->addDays(3), 'scope' => 'all']);
     $roles = collect(ApprovalChain::for($report->fresh()))->pluck('role')->all();
     expect($roles)->toBe(['line_manager', 'delegate', 'hod', 'hr'])
-        ->and(ApprovalChain::isAway($managerUser))->toBeTrue()
-        ->and(ApprovalChain::escalationTarget($report, 'profile_changes', 'line_manager')?->id)->toBe($cover->id);
+        ->and(ApprovalChain::isAway($managerUser))->toBeTrue();
 });
 
-test('a delegate gets only the covered workflow permissions, only during the dates, never Super Admin powers', function () {
+test('a delegation gives no access: the delegate must already be allowed to approve the same requests', function () {
     extract(routingCompany());
-    $managerUser->role->update(['permissions' => [...$managerUser->role->permissions, 'profile_changes.approve']]);
-    $delegate = $reportUser;
-    expect($delegate->fresh()->hasPermission('profile_changes.approve'))->toBeFalse();
-
-    $d = ApprovalDelegation::withoutGlobalScopes()->create(['company_id' => $company->id, 'approver_id' => $managerUser->id, 'delegate_id' => $delegate->id,
-        'starts_on' => today(), 'ends_on' => today()->addDay(), 'scope' => 'all']);
-    $fresh = $delegate->fresh();
-    expect($fresh->hasPermission('profile_changes.approve'))->toBeTrue()
-        ->and($fresh->scopeFor('profile_changes'))->toBe('team')
-        ->and($fresh->hasPermission('grades.update'))->toBeFalse()
-        ->and($fresh->rank())->toBe(10);
-
-    $d->update(['starts_on' => today()->addDays(2), 'ends_on' => today()->addDays(5)]);
-    expect($delegate->fresh()->hasPermission('profile_changes.approve'))->toBeFalse();
-
-    // Super Admin decisions can never be delegated.
-    test()->actingAs($hr);
-    $hr->role->update(['permissions' => [...$hr->role->permissions, 'delegations.create']]);
     test()->actingAs($super);
-    Livewire::test(ApprovalDelegations::class)->call('open')->set('approverId', $super->id)->set('delegateId', $hr->id)->call('save')->assertHasErrors('approverId');
+    $save = fn (array $data) => Livewire::test(ApprovalDelegations::class)->call('open')->set($data + ['approverId' => (string) $managerUser->id, 'reason' => 'Annual leave',
+        'startsOn' => today()->toDateString(), 'endsOn' => today()->addDays(5)->toDateString()])->call('save');
+    $save(['delegateId' => (string) $reportUser->id])->assertHasErrors('delegateId');
+    $save(['delegateId' => (string) $managerUser->id])->assertHasErrors('delegateId');
+    allow($headUser->role, ['leave_application.approve' => 'direct']);                       // allowed, but not for this team
+    $save(['delegateId' => (string) $headUser->id, 'processes' => ['leave']])->assertHasErrors('delegateId');
+    allow($headUser->role, ['leave_application.approve' => 'department']);
+    $save(['delegateId' => (string) $headUser->id, 'reason' => ''])->assertHasErrors('reason');
+    $save(['delegateId' => (string) $headUser->id, 'processes' => ['leave']])->assertHasNoErrors();
+    // The same process on the same days again; another process is fine.
+    $save(['delegateId' => (string) $hr->id, 'processes' => ['leave', 'leave_cancel']])->assertHasErrors('startsOn');
+    $save(['delegateId' => (string) $hr->id, 'processes' => ['leave_cancel']])->assertHasNoErrors();
+
+    // An approver arranges only their own cover; somebody who approves nothing has no such page.
+    test()->actingAs($managerUser->fresh());
+    test()->get(route('delegations'))->assertOk();
+    $save(['approverId' => (string) $hr->id, 'delegateId' => (string) $headUser->id])->assertForbidden();
+    test()->actingAs($reportUser);
+    test()->get(route('delegations'))->assertForbidden();
 });
 
 test('two people covering for each other does not loop', function () {
@@ -145,41 +141,33 @@ test('department heads are saved, must differ from the backup, and need org stru
     test()->get(route('departments'))->assertForbidden();
 });
 
-test('delegation rules save, notify the delegate and show on the page', function () {
+test('a delegation is saved, the delegate is told, and revoking ends it', function () {
     extract(routingCompany());
-    $managerUser->role->update(['permissions' => [...$managerUser->role->permissions, 'profile_changes.approve']]);
     test()->actingAs($super);
-    Livewire::test(ApprovalDelegations::class)->call('open')->set('approverId', $managerUser->id)->set('delegateId', $managerUser->id)->call('save')->assertHasErrors('delegateId');
-    Livewire::test(ApprovalDelegations::class)->call('open')->set('approverId', $managerUser->id)->set('delegateId', $hr->id)
+    Livewire::test(ApprovalDelegations::class)->call('open')->set('approverId', (string) $managerUser->id)->set('delegateId', (string) $hr->id)->set('reason', 'Annual leave')
         ->set('startsOn', today()->toDateString())->set('endsOn', today()->addDays(5)->toDateString())->call('save')->assertHasNoErrors();
-    expect(ApprovalDelegation::count())->toBe(1)->and($hr->notifications()->count())->toBe(1);
-    test()->get(route('delegations'))->assertOk()->assertSee('Active')->assertSee('All approvals');
-    Livewire::test(ApprovalDelegations::class)->call('toggle', ApprovalDelegation::first()->id);
-    expect(ApprovalDelegation::first()->is_active)->toBeFalse()
+    $d = ApprovalDelegation::sole();
+    expect($hr->notifications()->count())->toBe(1);
+    test()->get(route('delegations'))->assertOk()->assertSee('Active')->assertSee('All processes');
+    Livewire::test(ApprovalDelegations::class)->call('revoke', $d->id)->assertSee('Revoked');
+    expect($d->fresh()->is_active)->toBeFalse()
         ->and($hr->notifications()->get()->pluck('data.title'))->toContain('Cover no longer needed');
 });
 
-test('SLA: waiting approvals are reminded, then escalated once, weekends skipped, and logged', function () {
+test('a waiting approval is reminded once, then escalated once, on a clock that skips weekends', function () {
     extract(routingCompany());
-    test()->actingAs($super);
-    Livewire::test(SlaPolicies::class)->call('open')->set('step', 'Level 1')->set('thresholdHours', 48)->set('reminderHours', 60)->set('escalateTo', 'hod')->call('save')->assertHasErrors('reminderHours');
-    Livewire::test(SlaPolicies::class)->call('open')->set('step', 'Level 1: Direct Line Manager')->set('thresholdHours', 48)->set('reminderHours', 24)->set('escalateTo', 'hod')->call('save')->assertHasNoErrors();
-    $policy = SlaPolicy::firstOrFail();
-
-    $request = ProfileChangeRequest::withoutGlobalScopes()->create(['company_id' => $company->id, 'employee_id' => $report->id, 'reason' => 'x', 'changes' => [], 'status' => 'pending']);
-    $request->forceFill(['created_at' => now()->subHours(30)])->save();
+    $this->travelTo(now()->startOfWeek()->addDays(1)->setTime(9, 0)); // a Tuesday
+    test()->actingAs($reportUser);
+    ProfileChangeRequest::withoutGlobalScopes()->create(['company_id' => $company->id, 'employee_id' => $report->id, 'reason' => 'x', 'changes' => [], 'status' => 'pending']);
+    $a = ApprovalAssignment::withoutGlobalScopes()->sole();
     $engine = app(SlaEngine::class);
-    $this->travelTo(now()->startOfWeek()->addDays(2)->setTime(12, 0)); // a Wednesday
-    $request->forceFill(['created_at' => now()->subHours(30)])->save();
-
+    expect($engine->run())->toBe([0, 0]);
+    $this->travel(21)->hours();
     expect($engine->run())->toBe([1, 0])->and($engine->run())->toBe([0, 0]);          // reminder once
-    // Only whoever can decide it is reminded: HR, not the line manager.
-    expect($hr->notifications()->where('type', 'sla-alert')->count())->toBe(1)
-        ->and($managerUser->notifications()->where('type', 'sla-alert')->count())->toBe(0);
-    $request->forceFill(['created_at' => now()->subHours(50)])->save();
-    expect($engine->run())->toBe([0, 1])->and($engine->run())->toBe([0, 0]);          // escalation once
-    expect($headUser->notifications()->where('type', 'sla-alert')->count())->toBe(1)
-        ->and(SlaEvent::where('type', 'escalated')->first()->to_user_id)->toBe($headUser->id)
+    $this->travel(4)->hours();
+    expect($engine->run())->toBe([0, 1])->and($engine->run())->toBe([0, 0])           // escalation once
+        ->and($a->fresh()->escalated_at)->not->toBeNull()
+        ->and($a->fresh()->status)->toBe('pending')                                   // never decided by the clock
         ->and(AuditLog::where('event', 'Approval escalated')->count())->toBe(1);
 
     // The clock skips Saturday and Sunday.
@@ -188,97 +176,79 @@ test('SLA: waiting approvals are reminded, then escalated once, weekends skipped
         ->and($engine->waitedHours($friday, $friday->copy()->addDays(3), false))->toBe(72);
 });
 
-test('an escalation goes to the next person present when the chosen one is away', function () {
+test('an escalation with nobody to take it holds the request', function () {
     extract(routingCompany());
-    ApprovalDelegation::withoutGlobalScopes()->create(['company_id' => $company->id, 'approver_id' => $headUser->id, 'delegate_id' => $hr->id, 'starts_on' => today(), 'ends_on' => today()->addDay(), 'scope' => 'all']);
-    $target = ApprovalChain::escalationTarget($report, 'profile_changes', 'hod');
-    expect($target?->id)->toBe($hr->id);
+    ApprovalRule::shipped($company->id, 'leave_cancel')->publish(['steps' => [['type' => 'reporting_manager', 'escalate_to' => 'hr_manager']]]);
+    $a = app(ApprovalRouting::class)->assign('leave_requests', 1, $report, 'leave_cancel');
+    expect($a->approver_id)->toBe($managerUser->id)
+        ->and(app(ApprovalRouting::class)->escalate($a, 'too late', $super))->toBeFalse()
+        ->and($a->fresh()->isBlocked())->toBeTrue();
 });
 
-test('the new screens open for Super Admin and Admin and the SLA settings can be switched', function () {
+test('the organisation and approval screens open for those who may see them', function () {
     extract(routingCompany());
     test()->actingAs($super);
-    foreach (['reporting-lines', 'departments', 'delegations', 'sla', 'roles'] as $route) {
+    foreach (['reporting-lines', 'departments', 'delegations', 'approval-rules', 'approval-monitoring', 'roles'] as $route) {
         test()->get(route($route))->assertOk();
     }
-    Livewire::test(SlaPolicies::class)->call('setting', 'skip_weekends', false)->call('saveWarnHours', 6);
-    expect($company->fresh()->approvalSettings())->toMatchArray(['skip_weekends' => false, 'warn_before_hours' => 6]);
-    Livewire::test(SlaPolicies::class)->call('runCheck')->assertSee('Check finished');
-
     test()->actingAs($hr->fresh());
-    test()->get(route('sla'))->assertOk();
-    Livewire::test(SlaPolicies::class)->call('runCheck')->assertForbidden();
+    test()->get(route('approval-monitoring'))->assertOk();
     test()->actingAs($reportUser);
-    test()->get(route('sla'))->assertForbidden();
+    foreach (['approval-monitoring', 'approval-rules', 'access-overview'] as $route) {
+        test()->get(route($route))->assertForbidden();
+    }
 });
 
-test('a department head, or a manager given a department, leads the whole department as their team', function () {
+test('a line manager reaches direct reports, a department manager the department, and a limited assignment only its list', function () {
     extract(routingCompany());
-    $second = Employee::withoutGlobalScopes()->create(['company_id' => $company->id, 'employee_code' => 'E-8', 'display_name' => 'Second S', 'work_email' => 's@x.com',
-        'department_id' => $dept->id, 'position_id' => $report->position_id, 'join_date' => '2025-01-01', 'work_country' => 'BD', 'office_city' => 'Dhaka',
-        'employment_type' => 'Permanent', 'work_arrangement' => 'Office', 'status' => 'active']);
+    $managers = Role::withoutGlobalScopes()->where('company_id', $company->id)->where('slug', 'department-manager')->first();
+    $headUser->update(['role_id' => $managers->id]);
+    $names = fn (User $u) => Access::limit(Employee::withoutGlobalScopes(), $u->fresh(), 'employee_profiles')->pluck('display_name')->sort()->values()->all();
+    expect($names($managerUser))->toBe(['Manager M', 'Report R'])
+        ->and($names($headUser))->toBe(['Head H', 'Manager M', 'Report R']);
 
-    // Head H heads Engineering: sees Manager M, Report R and Second S, not themself.
-    expect(Access::teamQuery($headUser)->pluck('display_name')->sort()->values()->all())->toBe(['Manager M', 'Report R', 'Second S']);
-    // A line manager leads their own department too (the whole of Engineering).
-    expect(Access::teamQuery($managerUser)->pluck('display_name')->sort()->values()->all())->toBe(['Head H', 'Report R', 'Second S']);
-
-    // Choosing a department when the role is given widens the team.
-    $managerRole = $managerUser->role;
     $other = Department::withoutGlobalScopes()->create(['company_id' => $company->id, 'name' => 'Finance']);
     $stranger = Employee::withoutGlobalScopes()->create(['company_id' => $company->id, 'employee_code' => 'E-7', 'display_name' => 'Fin F', 'work_email' => 'f@x.com',
         'department_id' => $other->id, 'position_id' => $report->position_id, 'join_date' => '2025-01-01', 'work_country' => 'BD', 'office_city' => 'Dhaka',
         'employment_type' => 'Permanent', 'work_arrangement' => 'Office', 'status' => 'active']);
-    expect(Access::reaches($managerUser, $stranger, 'employee_profiles'))->toBeFalse();
-    UserRole::withoutGlobalScopes()->create(['company_id' => $company->id, 'user_id' => $managerUser->id, 'role_id' => $managerRole->id, 'kind' => 'permanent',
-        'status' => 'active', 'starts_on' => today(), 'department_id' => $other->id, 'reason' => 'x']);
-    User::$accessVersion++;
-    expect(Access::teamQuery($managerUser->fresh())->pluck('display_name')->sort()->values()->all())->toBe(['Fin F', 'Head H', 'Report R', 'Second S'])
-        ->and(Access::reaches($managerUser->fresh(), $stranger, 'employee_profiles'))->toBeTrue();
+    test()->actingAs($super);
+    Livewire::test(EmployeeAccess::class)->call('choose', $managerUser->id)->set('roleId', (string) $hr->role_id)->set('scope', 'departments')->set('custom.departments', [(string) $other->id])->call('assign')->assertHasNoErrors();
+    expect($managerUser->fresh()->may('leave_application.approve', $stranger))->toBeTrue()
+        ->and($managerUser->fresh()->may('leave_application.approve', $head))->toBeFalse();
 });
 
-test('the department can be chosen when a role is requested', function () {
+test('a role assigned with a data scope keeps it', function () {
     extract(routingCompany());
     test()->actingAs($super);
-    $employeeRole = Role::withoutGlobalScopes()->where('company_id', $company->id)->where('slug', 'line-manager')->first();
-    Livewire::test(UserManager::class)->call('openAssign', $reportUser->id)->set('roleId', (string) $employeeRole->id)->set('kind', 'permanent')
-        ->set('departmentId', (string) $dept->id)->set('reason', 'Leads engineering')->call('submit')->assertHasNoErrors();
-    expect(UserRole::withoutGlobalScopes()->where('user_id', $reportUser->id)->first()->department_id)->toBe($dept->id);
+    $role = Role::withoutGlobalScopes()->where('company_id', $company->id)->where('slug', 'department-manager')->first();
+    Livewire::test(EmployeeAccess::class)->call('choose', $reportUser->id)->set('roleId', (string) $role->id)->set('scope', 'direct')->call('assign')->assertHasNoErrors();
+    expect(UserRole::withoutGlobalScopes()->where('user_id', $reportUser->id)->sole()->scope)->toBe('direct');
 });
 
-test('Admin cannot be offered the Super Admin role or Super Admin people, and the Assign button is hidden', function () {
+test('HR may be shown the access pages but never changes them, and the Super Administrator role is never offered', function () {
     extract(routingCompany());
     $hr->role->update(['permissions' => [...$hr->role->permissions, 'users.view', 'users.update', 'roles.view']]);
     test()->actingAs($hr->fresh());
-    $superRole = $super->role;
-    expect(app(AccessApprovals::class)->canGive($hr, $superRole))->toBeFalse()
-        ->and(app(AccessApprovals::class)->canGive($hr, $hr->role))->toBeFalse()
-        ->and(app(AccessApprovals::class)->refusal($hr, $super, $managerUser->role, 'permanent'))->not->toBeNull();
-    Livewire::test(RoleManager::class)->assertDontSee('assign='.$superRole->id.'"', false);
-    $c = Livewire::test(UserManager::class)->call('openAssign');
-    expect($c->viewData('assignableRoles')->pluck('slug')->all())->not->toContain('super-admin', 'admin');
-
-    // Even a Super Admin cannot add an extra role to another Super Admin: they already have everything.
+    test()->get(route('users'))->assertOk();
+    Livewire::test(EmployeeAccess::class)->call('choose', $reportUser->id)->set('roleId', (string) $managerUser->role_id)->call('assign')->assertForbidden();
+    Livewire::test(RoleManager::class)->call('openCreate')->assertForbidden();
     test()->actingAs($super);
-    expect(app(AccessApprovals::class)->refusal($super, User::factory()->create(['company_id' => $company->id, 'role_id' => $superRole->id, 'is_active' => true]), $managerUser->role, 'permanent'))
-        ->toContain('already has full access');
+    Livewire::test(EmployeeAccess::class)->call('choose', $reportUser->id)->assertDontSee('value="'.$super->role_id.'"', false);
 });
 
-test('a profile change goes to HR first, and to Super Admin only when no HR approver can decide', function () {
+test('a profile change goes to HR, and the only HR Administrator\'s own change is held for a Super Administrator', function () {
     extract(routingCompany());
     $request = fn ($employee) => ProfileChangeRequest::withoutGlobalScopes()->create(['company_id' => $company->id, 'employee_id' => $employee->id, 'reason' => 'x', 'changes' => [], 'status' => 'pending']);
-    // HR reviewers get "awaiting review"; a request routed to one person gets "approval assigned".
-    $count = fn (User $u) => $u->notifications()->whereIn('type', ['profile-change-submitted', 'approval-assigned'])->count();
-
     $request($manager);
-    expect($count($hr))->toBe(1)->and($count($super))->toBe(0);
+    expect($hr->notifications()->count())->toBe(1)->and($super->notifications()->count())->toBe(0);
 
-    // The HR person's own change cannot go to themself, so it falls to the Super Admin.
     $hrEmployee = Employee::withoutGlobalScopes()->create(['company_id' => $company->id, 'employee_code' => 'E-6', 'display_name' => 'Hr H', 'work_email' => 'h@x.com',
         'department_id' => $dept->id, 'position_id' => $report->position_id, 'join_date' => '2025-01-01', 'work_country' => 'BD', 'office_city' => 'Dhaka',
         'employment_type' => 'Permanent', 'work_arrangement' => 'Office', 'status' => 'active', 'user_id' => $hr->id]);
     $request($hrEmployee);
-    expect($count($super))->toBe(1)->and($count($hr))->toBe(1);
+    $held = ApprovalAssignment::withoutGlobalScopes()->latest('id')->first();
+    expect($held->isBlocked())->toBeTrue()->and($super->notifications()->count())->toBe(1)
+        ->and(app(ApprovalRouting::class)->mayOverride($super, $held))->toBeTrue()->and(app(ApprovalRouting::class)->mayOverride($hr, $held))->toBeFalse();
 });
 
 test('directory circles: an engineer sees their position as team and Engineering as department; a manager leads the department', function () {
@@ -294,13 +264,16 @@ test('directory circles: an engineer sees their position as team and Engineering
     // Report R (an employee) is a Engineer: their team is the other Engineers, their department is all of Engineering.
     expect($names($reportUser, 'team'))->toBe(['Head H', 'Manager M', 'Peer P'])
         ->and($names($reportUser, 'department'))->toBe(['Head H', 'Manager M', 'Peer P', 'Report R', 'Tester T'])
-        ->and($names($managerUser, 'team'))->toBe(['Head H', 'Peer P', 'Report R', 'Tester T']);
+        ->and($names($managerUser, 'team'))->toBe(['Head H', 'Peer P', 'Report R']);
     // Grouping is only for browsing: the employee still cannot open a peer's profile.
     expect($reportUser->can('view', Employee::where('display_name', 'Peer P')->first()))->toBeFalse();
 
     test()->actingAs($reportUser);
     Livewire::test(EmployeeDirectory::class)->call('setCircle', 'team')->assertViewHas('employees', fn ($p) => $p->total() === 3)
-        ->call('setCircle', 'department')->call('setLayout', 'org')->assertSee('Engineering')->assertSee('QA Engineer');
+        ->call('setLayout', 'org')->assertSee('Engineering');
+    // Employees see their team; the whole department needs a wider directory scope.
+    allow($reportUser->role, ['employee_directory.view' => 'department']);
+    Livewire::test(EmployeeDirectory::class)->call('setCircle', 'department')->call('setLayout', 'org')->assertSee('QA Engineer');
 });
 
 test('a rejected change asks the employee to act, keeps the profile below 100%, and can go to a second review', function () {
@@ -384,10 +357,10 @@ test('a rejection made before the follow-up existed shows on the employee histor
 
 test('a notification only offers Open when the person may open the page', function () {
     extract(routingCompany());
-    expect(NotificationLink::allows($reportUser, route('access-approvals')))->toBeFalse()
+    expect(NotificationLink::allows($reportUser, route('roles')))->toBeFalse()
         ->and(NotificationLink::allows($reportUser, route('users')))->toBeFalse()
         ->and(NotificationLink::allows($reportUser, route('dashboard')))->toBeTrue()
-        ->and(NotificationLink::allows($super, route('access-approvals')))->toBeTrue()
+        ->and(NotificationLink::allows($super, route('roles')))->toBeTrue()
         ->and(NotificationLink::allows($reportUser, null))->toBeFalse();
     $n = $reportUser->notifications()->create(['id' => (string) Str::uuid(), 'type' => 'access-control', 'data' => ['title' => 'Line Manager approved', 'body' => 'x', 'action_url' => route('users')]]);
     test()->actingAs($reportUser);
@@ -418,7 +391,7 @@ test('files waiting in a pending change request are not deleted when another req
     expect(Storage::disk('local')->exists('profile/waiting.pdf'))->toBeTrue();
 });
 
-test('an HR admin gets no HR documents and their own profile goes to a Super Admin only', function () {
+test('an HR admin gets no HR documents and their own profile goes to another HR admin', function () {
     extract(routingCompany());
     $second = User::factory()->create(['company_id' => $company->id, 'role_id' => $hr->role_id]); // another Admin
     $hrEmployee = Employee::withoutGlobalScopes()->create(['company_id' => $company->id, 'employee_code' => 'E-HR', 'display_name' => 'Hr Self', 'work_email' => 'hrself@x.com',
@@ -436,28 +409,20 @@ test('an HR admin gets no HR documents and their own profile goes to a Super Adm
     // The assign screen will not take an HR admin as a recipient.
     Livewire::test(DocumentAssign::class)->call('addEmployee', $hrEmployee->id)->assertSet('employeeIds', []);
 
-    // Their own profile change goes to the Super Admin, not to the other Admin.
+    // Their own profile change goes to the other HR Administrator, not to themself.
     ProfileChangeRequest::withoutGlobalScopes()->create(['company_id' => $company->id, 'employee_id' => $hrEmployee->id, 'reason' => 'x', 'status' => 'pending', 'changes' => []]);
-    $count = fn (User $u) => $u->notifications()->whereIn('type', ['profile-change-submitted', 'approval-assigned'])->count();
-    expect($count($super))->toBe(1)->and($count($second))->toBe(0);
-    test()->actingAs($second);
-    expect(ProfileChangeReview::reviewable($second)->where('employee_id', $hrEmployee->id)->exists())->toBeFalse();
+    expect(ProfileChangeReview::reviewable($second)->where('employee_id', $hrEmployee->id)->exists())->toBeTrue()
+        ->and(ProfileChangeReview::reviewable($hr)->where('employee_id', $hrEmployee->id)->exists())->toBeFalse();
     expect(ProfileChangeReview::reviewable($super)->where('employee_id', $hrEmployee->id)->exists())->toBeTrue();
 });
 
-test('a stuck profile change is auto-rejected only when switched on and after twice the SLA limit', function () {
+test('a request that waits too long is never rejected by the system', function () {
     extract(routingCompany());
-    SlaPolicy::withoutGlobalScopes()->create(['company_id' => $company->id, 'workflow' => 'profile_changes', 'step' => 'Review', 'threshold_hours' => 24, 'escalate_to' => 'hod', 'is_active' => true]);
     $request = ProfileChangeRequest::withoutGlobalScopes()->create(['company_id' => $company->id, 'employee_id' => $report->id, 'reason' => 'Name fix', 'status' => 'pending',
         'changes' => [['key' => 'nickname', 'label' => 'Personal / Nickname', 'current' => 'R', 'requested' => 'Rep', 'decision' => 'pending']]]);
-    $request->forceFill(['created_at' => now()->subDays(10)])->save();
-
+    $this->travel(30)->days();
     app(SlaEngine::class)->run();
     expect($request->fresh()->status)->toBe('pending');
-
-    $company->update(['approval_settings' => ['auto_reject' => true, 'skip_weekends' => false]]);
-    app(SlaEngine::class)->run();
-    expect($request->fresh()->status)->toBe('rejected')->and($request->fresh()->follow_up)->toBe('open');
 });
 
 /** An employee asks, the system reads their Reporting Manager, and only that manager can decide. */
@@ -469,7 +434,8 @@ function pendingRequest(array $c)
 
 test('a reporting manager rule routes the request to the requester\'s own manager', function () {
     $c = routingCompany();
-    ApprovalRule::withoutGlobalScopes()->create(['company_id' => $c['company']->id, 'workflow' => 'profile_changes', 'approver_type' => 'reporting_manager']);
+    ApprovalRule::shipped($c['company']->id, 'personal_change')->publish(['steps' => [['type' => 'reporting_manager']]]);
+    allow($c['managerUser']->role, ['personal_information.approve' => 'department']);
     $request = pendingRequest($c);
 
     $a = ApprovalAssignment::withoutGlobalScopes()->where('subject_id', $request->id)->first();
@@ -477,36 +443,36 @@ test('a reporting manager rule routes the request to the requester\'s own manage
 
     // Someone else cannot approve it; the manager can.
     test()->actingAs($c['headUser']);
-    Livewire::test(MyApprovals::class)->call('approve', $a->id)->assertForbidden();
+    Livewire::test(MyApprovals::class)->set('comment.a'.$a->id, 'Fine')->call('approve', $a->id)->assertForbidden();
     test()->actingAs($c['managerUser']);
-    Livewire::test(MyApprovals::class)->assertSee('Report R')->call('approve', $a->id);
+    Livewire::test(MyApprovals::class)->assertSee('Report R')->set('comment.a'.$a->id, 'Fine')->call('approve', $a->id);
     expect($request->fresh()->status)->toBe('approved')->and($a->fresh()->status)->toBe('approved');
-    Livewire::test(MyApprovals::class)->call('approve', $a->id)->assertForbidden();
+    Livewire::test(MyApprovals::class)->set('comment.a'.$a->id, 'Fine')->call('approve', $a->id)->assertForbidden();
 });
 
-test('no manager sends the request to the fallback, and nobody approves their own request', function () {
+test('no manager sends the request to the backup, and nobody approves their own request', function () {
     $c = routingCompany();
     $c['report']->update(['reporting_manager_id' => null]);
-    ApprovalRule::withoutGlobalScopes()->create(['company_id' => $c['company']->id, 'workflow' => 'profile_changes', 'approver_type' => 'reporting_manager',
-        'fallback_type' => 'specific_employee', 'fallback_employee_id' => $c['head']->id]);
+    allow($c['headUser']->role, ['personal_information.approve' => 'all']);
+    ApprovalRule::shipped($c['company']->id, 'personal_change')->publish(['steps' => [['type' => 'reporting_manager', 'fallback_type' => 'specific_employee', 'fallback_employee_id' => $c['head']->id]]]);
     $a = ApprovalAssignment::withoutGlobalScopes()->where('subject_id', pendingRequest($c)->id)->first();
     expect($a->approver_id)->toBe($c['headUser']->id)->and($a->used_fallback)->toBeTrue();
 
-    // The requester is the department head: that type finds nobody else, so it falls to a Super Admin.
-    ApprovalRule::withoutGlobalScopes()->where('workflow', 'profile_changes')->update(['approver_type' => 'department_head', 'fallback_type' => null]);
+    // The requester is the department head: that level finds nobody else.
     $c['dept']->update(['head_id' => $c['report']->id]);
-    $b = app(ApprovalRouting::class)->resolve($c['report']->fresh(), 'profile_changes');
-    expect($b['approver']->id)->toBe($c['super']->id);
-    test()->actingAs($c['reportUser']);
-    expect(app(ApprovalRouting::class)->canDecide($c['reportUser'], $a))->toBeFalse();
+    expect(app(ApprovalRouting::class)->resolve($c['report']->fresh(), 'personal_change', ['type' => 'department_head']))->toBeNull()
+        ->and(app(ApprovalRouting::class)->canDecide($c['reportUser'], $a))->toBeFalse();
 });
 
-test('changing the reporting manager moves a waiting request to the new manager and is audited', function () {
+test('a waiting request keeps its approver when the manager changes, and moves only when that approver can no longer decide', function () {
     $c = routingCompany();
-    ApprovalRule::withoutGlobalScopes()->create(['company_id' => $c['company']->id, 'workflow' => 'profile_changes', 'approver_type' => 'reporting_manager']);
+    ApprovalRule::shipped($c['company']->id, 'personal_change')->publish(['steps' => [['type' => 'reporting_manager']]]);
+    allow($c['managerUser']->role, ['personal_information.approve' => 'all']);
     $a = ApprovalAssignment::withoutGlobalScopes()->where('subject_id', pendingRequest($c)->id)->first();
 
     $c['report']->update(['reporting_manager_id' => $c['head']->id]);
+    expect(app(ApprovalRouting::class)->reassignPending($c['report']->fresh()))->toBe(0)->and($a->fresh()->approver_id)->toBe($c['managerUser']->id);
+    $c['managerUser']->forceFill(['is_active' => false])->save();
     expect(app(ApprovalRouting::class)->reassignPending($c['report']->fresh()))->toBe(1);
     expect($a->fresh()->approver_id)->toBe($c['headUser']->id)->and($a->fresh()->history)->toHaveCount(1);
     expect(AuditLog::where('event', 'Approval reassigned')->exists())->toBeTrue();
@@ -514,31 +480,24 @@ test('changing the reporting manager moves a waiting request to the new manager 
 
 test('a delegate covers an absent approver on My approvals', function () {
     $c = routingCompany();
-    ApprovalRule::withoutGlobalScopes()->create(['company_id' => $c['company']->id, 'workflow' => 'profile_changes', 'approver_type' => 'reporting_manager']);
+    ApprovalRule::shipped($c['company']->id, 'personal_change')->publish(['steps' => [['type' => 'reporting_manager']]]);
+    allow($c['managerUser']->role, ['personal_information.approve' => 'department']);
     $a = ApprovalAssignment::withoutGlobalScopes()->where('subject_id', pendingRequest($c)->id)->first();
     ApprovalDelegation::withoutGlobalScopes()->create(['company_id' => $c['company']->id, 'approver_id' => $c['managerUser']->id, 'delegate_id' => $c['headUser']->id,
         'starts_on' => today()->subDay(), 'ends_on' => today()->addDay(), 'scope' => 'all', 'is_active' => true]);
     test()->actingAs($c['headUser']);
-    Livewire::test(MyApprovals::class)->assertSee('Report R')->call('approve', $a->id);
+    Livewire::test(MyApprovals::class)->assertSee('Report R')->set('comment.a'.$a->id, 'Fine')->call('approve', $a->id);
     expect($a->fresh()->status)->toBe('approved')->and($a->fresh()->decided_by)->toBe($c['headUser']->id);
 });
 
-test('a Super Admin decides role requests from My approvals, never their own', function () {
+test('My approvals has no role requests: a role applies when the Super Administrator assigns it', function () {
     $c = routingCompany();
-    $second = User::factory()->create(['company_id' => $c['company']->id, 'role_id' => $c['super']->role_id]);
     $role = Role::withoutGlobalScopes()->where('company_id', $c['company']->id)->where('slug', 'line-manager')->first();
-    $assignment = app(AccessApprovals::class)->request($c['super'], $c['reportUser'], $role, ['kind' => 'permanent', 'starts_on' => today()->toDateString(), 'ends_on' => null, 'scope' => null, 'reason' => 'Covers the team']);
-
-    test()->actingAs($c['super']);
-    Livewire::test(MyApprovals::class)->assertDontSee('Covers the team');
-    test()->actingAs($second);
-    Livewire::test(MyApprovals::class)->assertSee('Covers the team')
-        ->call('decideRole', $assignment->id, false)->assertHasErrors('comment.r'.$assignment->id)
-        ->call('decideRole', $assignment->id, true);
-    expect($assignment->fresh()->status)->toBe('active');
+    app(AccessControl::class)->assign($c['reportUser'], $role, null, null, [], $c['super']);
+    expect(UserRole::withoutGlobalScopes()->sole()->status)->toBe('active')->and(ApprovalAssignment::withoutGlobalScopes()->count())->toBe(0);
 });
 
-test('an HR admin\'s own profile request reaches only a Super Admin in My approvals', function () {
+test('an HR Administrator\'s own profile request goes to another HR Administrator, never to themself', function () {
     $c = routingCompany();
     $hrEmployee = Employee::withoutGlobalScopes()->create(['company_id' => $c['company']->id, 'employee_code' => 'E-HR', 'display_name' => 'Hr Person', 'work_email' => 'hrp@x.com',
         'department_id' => $c['dept']->id, 'position_id' => $c['report']->position_id, 'join_date' => '2025-01-01', 'work_country' => 'BD', 'office_city' => 'Dhaka',
@@ -547,7 +506,6 @@ test('an HR admin\'s own profile request reaches only a Super Admin in My approv
     $request = ProfileChangeRequest::withoutGlobalScopes()->create(['company_id' => $c['company']->id, 'employee_id' => $hrEmployee->id, 'reason' => 'x', 'status' => 'pending',
         'changes' => [['key' => 'present_city', 'label' => 'City', 'current' => 'A', 'requested' => 'B', 'decision' => 'pending']]]);
     $a = ApprovalAssignment::withoutGlobalScopes()->where('subject_id', $request->id)->first();
-    expect($a->approver_id)->toBe($c['super']->id);
     $routing = app(ApprovalRouting::class);
-    expect($routing->canDecide($other, $a))->toBeFalse()->and($routing->canDecide($c['hr'], $a))->toBeFalse()->and($routing->canDecide($c['super'], $a))->toBeTrue();
+    expect($routing->canDecide($other, $a))->toBeTrue()->and($routing->canDecide($c['hr'], $a))->toBeFalse()->and($routing->mayOverride($c['super'], $a))->toBeTrue();
 });

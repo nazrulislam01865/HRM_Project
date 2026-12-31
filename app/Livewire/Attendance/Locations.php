@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Model;
 /** LA-15: workplaces and how attendance is recorded there. An assignment rule gives them to people. */
 class Locations extends SetupPage
 {
-    protected string $branch = 'attendance_setup';
+    protected string $branch = 'attendance_locations';
 
     protected function model(): string
     {

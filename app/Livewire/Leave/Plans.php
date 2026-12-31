@@ -9,6 +9,12 @@ use Illuminate\Database\Eloquent\Model;
 /** LA-04: leave plans. */
 class Plans extends SetupPage
 {
+    protected string $branch = 'leave_plans';
+
+    protected ?string $process = 'leave_policy';
+
+    protected string $record = 'leave_plan';
+
     protected function model(): string
     {
         return LeavePlan::class;

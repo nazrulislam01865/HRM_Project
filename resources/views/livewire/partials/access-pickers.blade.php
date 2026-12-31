@@ -1,0 +1,2 @@
+<div><label class="label" for="pa">User</label><select id="pa" wire:model.live="asUser" class="input"><option value="">Choose…</option>@foreach ($people as $id => $n)<option value="{{ $id }}">{{ $n }}</option>@endforeach</select></div>
+<div><label class="label" for="pt">Target employee</label><select id="pt" wire:model.live="target" class="input"><option value="">Anyone in the scope</option>@foreach ($employees as $id => $n)<option value="{{ $id }}">{{ $n }}</option>@endforeach</select></div>

@@ -8,6 +8,8 @@ use Illuminate\Database\Eloquent\Model;
 /** LA-01: leave categories. */
 class Types extends SetupPage
 {
+    protected string $branch = 'leave_types';
+
     protected function model(): string
     {
         return LeaveType::class;

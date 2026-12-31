@@ -1,5 +1,5 @@
 <div>
-    <x-page-header title="Audit log" subtitle="A read-only record of who did what, and when. Entries can't be edited or removed." :crumbs="['Reporting & Admin', 'Audit log']" />
+    <x-page-header title="Audit & History" subtitle="A read-only record of who did what, and when. Entries can't be edited or removed." :crumbs="['Reporting & Admin', 'Audit log']" />
 
     <section class="card mb-4">
         <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">

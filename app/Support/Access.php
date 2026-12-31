@@ -7,8 +7,12 @@ use App\Models\Employee;
 use App\Models\User;
 use App\Models\UserRole;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Str;
 
-/** Reads the access tree in config/access.php. */
+/**
+ * What roles give. A role holds actions of the catalogue (config/access_catalog.php), each with its own data scope;
+ * those open the permission keys of config/access.php that the pages check.
+ */
 class Access
 {
     /** @return array<string, array{label: string, branches: array}> */
@@ -29,19 +33,163 @@ class Access
         return collect(self::branches())->flatMap(fn ($b, $key) => array_map(fn ($a) => "$key.$a", $b['actions']))->values()->all();
     }
 
-    /** The widest of several scopes (own < team < department < all). */
-    public static function widest(array $scopes): string
+    /** @var array<string, array{module: string, group: string, item: string, label: string, action: string, opens: array<int, string>}>|null */
+    private static ?array $catalog = null;
+
+    /** Every action a role can hold: "<item>.<action>" => what it is and which permission keys it opens. */
+    public static function catalog(): array
     {
-        $order = array_keys(config('access.scopes'));
-        $best = null;
-        foreach ($scopes as $scope) {
-            $i = array_search($scope, $order, true);
-            if ($i !== false && ($best === null || $i > $best)) {
-                $best = $i;
+        if (self::$catalog === null) {
+            self::$catalog = [];
+            foreach (config('access_catalog') as $module => $groups) {
+                foreach ($groups as $group => $items) {
+                    foreach ($items as $item => [$label, $actions]) {
+                        foreach ($actions as $action => $opens) {
+                            self::$catalog[$item.'.'.Str::slug($action, '_')] = ['module' => $module, 'group' => $group, 'item' => $item, 'label' => $label,
+                                'action' => $action, 'opens' => array_values(array_filter(explode(' ', $opens)))];
+                        }
+                    }
+                }
             }
         }
 
-        return $best === null ? 'own' : $order[$best];
+        return self::$catalog;
+    }
+
+    /** Scopes that need a list of departments, offices or people. */
+    public const PICKED = ['departments', 'branches', 'custom'];
+
+    /**
+     * The permission keys a set of actions opens, each with every scope it was given.
+     *
+     * @param  array<string, array{scope: string, custom?: array}>  $grants
+     * @param  array<string, array{view?: bool, edit?: bool, self?: bool}>  $fields
+     * @return array<string, array<int, array{scope: string, custom: array}>>
+     */
+    public static function opened(array $grants, array $fields): array
+    {
+        $out = [];
+        $reach = fn (array $g) => ['scope' => $g['scope'], 'custom' => $g['custom'] ?? []];
+        foreach (array_intersect_key($grants, self::catalog()) as $key => $grant) {
+            foreach (self::catalog()[$key]['opens'] as $opens) {
+                if (str_starts_with($opens, '~')) {
+                    $out[substr($opens, 1)][] = $reach($grant);
+                } elseif ($grant['scope'] !== 'own') {
+                    $out[$opens][] = $reach($grant);
+                }
+            }
+        }
+        // Fields need the field itself and "View" of an item it belongs to, in this same role.
+        $viewed = fn (string $item) => isset($grants["$item.view"]) && $grants["$item.view"]['scope'] !== 'own' ? $grants["$item.view"] : null;
+        foreach (config('access.fields') as $field => $def) {
+            $key = $field === 'identity' ? 'employee_profiles.sensitive' : 'field_access.'.$field;
+            foreach ($def['items'] as $item) {
+                if (in_array($key, self::keys(), true) && ($fields[$field]['view'] ?? false) && ! ($fields[$field]['self'] ?? false) && ($grant = $viewed($item))) {
+                    $out[$key][] = $reach($grant);
+                }
+            }
+        }
+        if ($grant = $viewed('employee_uploads')) {
+            $out['field_access.documents'][] = $reach($grant);
+        }
+        if (! ($fields['employment']['edit'] ?? false) || ($fields['employment']['self'] ?? false)) {
+            unset($out['work_details.update']);
+        }
+
+        return $out;
+    }
+
+    /**
+     * The shipped actions and field access of a built-in role.
+     *
+     * @return array{grants: array<string, array{scope: string, custom: array}>, fields: array<string, array{view: bool, edit: bool, self: bool}>}
+     */
+    public static function defaultGrants(string $slug): array
+    {
+        $admin = ['my_approvals', 'my_requests', 'approval_monitoring', 'approval_delegation', 'audit_history'];
+        $led = ['leave_application', 'attendance_correction', 'attendance_regularization', 'employee_directory', 'employee_onboarding', 'personal_information',
+            'employment_information', 'team_leave_calendar', 'attendance_records', 'my_approvals'];
+        $self = ['employee_directory', 'personal_information', 'education_work_history', 'employee_uploads', 'my_hr_documents', 'my_team', 'notifications_sent_emails',
+            'employee_entitlement', 'leave_application', 'leave_ledger_balance', 'attendance_records', 'attendance_correction', 'attendance_regularization', 'my_requests', 'my_approvals'];
+        $grants = [];
+        foreach (self::catalog() as $key => $c) {
+            $control = $c['module'] === 'Access & Approval';
+            $scope = match ($slug) {
+                'super-admin' => 'all',
+                'admin' => $control && ! in_array($c['item'], $admin, true) ? null : 'all',
+                'hr-executive' => $control || in_array($c['action'], ['Publish', 'Approve', 'Reject', 'Finalize', 'Lock', 'Reopen', 'Override', 'Delete', 'Reverse'], true) ? null : 'all',
+                'auditor' => $c['action'] === 'View' && ! in_array($c['item'], ['my_requests', 'my_approvals'], true) ? 'all' : null,
+                'department-manager', 'line-manager' => in_array($c['item'], $led, true) && in_array($c['action'], ['View', 'Approve', 'Reject', 'Request information'], true)
+                    ? ($slug === 'line-manager' ? 'direct' : 'department') : null,
+                // Nobody adds an employee, or changes the directory, attendance or balances, for themself.
+                'employee' => in_array($c['item'], $self, true) && in_array($c['action'], ['View', 'Apply', 'Edit', 'Withdraw', 'Cancel', 'Request change', 'Create', 'Upload', 'Download',
+                    'Acknowledge', 'Sign', 'Check in', 'Check out', 'Take break', 'Resume work', 'Request', 'Submit', 'Resubmit'], true)
+                    && ! (in_array($c['action'], ['Edit', 'Create'], true) && in_array($c['item'], ['employee_directory', 'attendance_records', 'leave_ledger_balance'], true)) ? 'own' : null,
+                default => null,
+            };
+            if ($scope) {
+                $grants[$key] = ['scope' => $scope, 'custom' => []];
+            }
+        }
+        $fields = [];
+        foreach (array_keys(config('access.fields')) as $i => $field) {
+            $fields[$field] = match (true) {
+                in_array($slug, ['super-admin', 'admin'], true) => ['view' => true, 'edit' => true, 'self' => false],
+                $slug === 'employee' => ['view' => true, 'edit' => true, 'self' => true],
+                default => ['view' => $i < 3 && isset(config('access.roles')[$slug]), 'edit' => false, 'self' => false],
+            };
+        }
+
+        return ['grants' => $grants, 'fields' => $fields];
+    }
+
+    /**
+     * Express a role saved as plain permission keys in actions of the catalogue. An action is held when the role had every key it opens.
+     *
+     * @param  array<int, string>  $permissions
+     * @param  array<string, string>  $scopes
+     * @return array{grants: array<string, array{scope: string, custom: array}>, fields: array<string, array{view: bool, edit: bool, self: bool}>}
+     */
+    public static function fromPermissions(array $permissions, array $scopes, array $custom = []): array
+    {
+        $grants = [];
+        foreach (self::catalog() as $key => $c) {
+            $own = array_filter($c['opens'], fn ($k) => str_starts_with($k, '~'));
+            $wide = array_values(array_diff($c['opens'], $own));
+            if ($wide && ! array_diff($wide, $permissions)) {
+                $scope = $scopes[explode('.', $wide[0])[0]] ?? 'all';
+                $scope = $scope === 'team' ? 'direct' : $scope;
+                $grants[$key] = ['scope' => $scope, 'custom' => $scope === 'custom' ? $custom : []];
+            } elseif ($own && ! array_diff(array_map(fn ($k) => substr($k, 1), $own), $permissions)) {
+                $grants[$key] = ['scope' => 'own', 'custom' => []];
+            }
+        }
+        foreach ($grants as $key => $grant) {
+            if (str_ends_with($key, '.approve')) {
+                foreach (['reject', 'request_information'] as $also) {
+                    $grants[self::catalog()[$key]['item'].'.'.$also] = $grant;
+                }
+            }
+        }
+        $edits = in_array('work_details.update', $permissions, true);
+        $fields = [];
+        foreach (array_keys(config('access.fields')) as $field) {
+            $key = $field === 'identity' ? 'employee_profiles.sensitive' : 'field_access.'.$field;
+            $view = $field === 'basic' || in_array($key, $permissions, true);
+            $fields[$field] = ['view' => $view, 'edit' => $view && $edits && $field === 'employment', 'self' => false];
+        }
+
+        return ['grants' => $grants, 'fields' => $fields];
+    }
+
+    /** The widest of several scopes. */
+    public static function widest(array $scopes): string
+    {
+        $order = array_keys(config('access.scopes'));
+        $at = fn (string $scope) => array_search($scope === 'team' ? 'reports' : $scope, $order, true);
+        usort($scopes, fn ($a, $b) => $at($b) <=> $at($a));
+
+        return $scopes[0] ?? 'own';
     }
 
     public static function isSensitive(string $key): bool
@@ -123,38 +271,80 @@ class Access
     public static function limit(Builder $query, User $user, string $branch, ?string $also = null): Builder
     {
         $reaches = $user->reaches($branch, $also);
-        if (collect($reaches)->contains('scope', 'all')) {
+        if (collect($reaches)->contains(fn ($r) => self::isEveryone($r))) {
             return $query;
         }
 
         return $query->where(function (Builder $q) use ($user, $reaches) {
             $q->where('employees.user_id', $user->id);
             foreach ($reaches as $reach) {
-                $q->orWhere(fn (Builder $w) => self::within($w, $reach));
+                $q->orWhere(fn (Builder $w) => $w->where(fn (Builder $r) => self::within($r, $reach))
+                    ->when($reach['limit'] ?? null, fn ($r, $limit) => $r->where(fn (Builder $l) => self::within($l, $limit + ['as' => $reach['as']]))));
             }
         });
     }
 
+    /** @param  array{scope: string, limit?: ?array}  $reach */
+    private static function isEveryone(array $reach): bool
+    {
+        return $reach['scope'] === 'all' && ($reach['limit']['scope'] ?? 'all') === 'all';
+    }
+
     /**
-     * One reach as a condition on employees, seen from the person it belongs to (the approver, for a delegate).
+     * One reach as a condition on employees, seen from the person it belongs to.
      *
      * @param  array{scope: string, as: User, custom: array<string, array>}  $reach
      */
     private static function within(Builder $query, array $reach): void
     {
-        $me = Employee::where('user_id', $reach['as']->id)->first();
+        $me = Employee::withoutGlobalScopes()->where('user_id', $reach['as']->id)->first();
+        $custom = $reach['custom'] ?? [];
         match ($reach['scope']) {
+            'all' => $query->whereRaw('1 = 1'),
+            'own' => $query->where('employees.user_id', $reach['as']->id),
+            'direct' => $query->where('employees.reporting_manager_id', $me?->id ?? 0),
+            'reports' => $query->whereIn('employees.id', self::reportIds($me)),
+            // Roles saved before the catalogue: direct reports plus the departments they lead.
             'team' => $query->whereIn('employees.department_id', self::departmentIds($reach['as']) ?: [0])
                 ->when($me, fn ($q) => $q->orWhere('employees.reporting_manager_id', $me->id)),
             'department' => $query->whereIn('employees.department_id', array_values(array_filter([$me?->department_id, ...self::departmentIds($reach['as'])])) ?: [0]),
             'branch' => $me?->office_city
                 ? $query->where('employees.work_country', $me->work_country)->where('employees.office_city', $me->office_city)
                 : $query->whereRaw('1 = 0'),
-            'custom' => $query->whereIn('employees.department_id', $reach['custom']['departments'] ?? [])
-                ->orWhereIn('employees.office_city', $reach['custom']['offices'] ?? [])
-                ->orWhereIn('employees.id', $reach['custom']['employees'] ?? []),
+            'departments' => $query->whereIn('employees.department_id', $custom['departments'] ?? []),
+            'branches' => $query->whereIn('employees.office_city', $custom['offices'] ?? []),
+            'custom' => $query->whereIn('employees.department_id', $custom['departments'] ?? [])
+                ->orWhereIn('employees.office_city', $custom['offices'] ?? [])
+                ->orWhereIn('employees.id', $custom['employees'] ?? []),
             default => $query->whereRaw('1 = 0'),
         };
+    }
+
+    /** Everyone below $me in the reporting line, however deep. @return array<int, int> */
+    public static function reportIds(?Employee $me): array
+    {
+        $found = [];
+        $level = $me ? [$me->id] : [];
+        while ($level) {
+            $level = Employee::withoutGlobalScopes()->whereIn('reporting_manager_id', $level)->whereNotIn('id', [...$found, $me->id])->pluck('id')->all();
+            $found = [...$found, ...$level];
+        }
+
+        return $found;
+    }
+
+    /** Is this employee inside one reach (its scope, and the limit of the role assignment)? */
+    public static function covers(array $reach, Employee $employee): bool
+    {
+        if (self::isEveryone($reach)) {
+            return true;
+        }
+        $query = Employee::withoutGlobalScopes()->whereKey($employee->id)->where(fn (Builder $q) => self::within($q, $reach));
+        if ($reach['limit'] ?? null) {
+            $query->where(fn (Builder $q) => self::within($q, $reach['limit'] + ['as' => $reach['as']]));
+        }
+
+        return $query->exists();
     }
 
     /** May $user see this group of fields (config 'field_access') on this employee? Always on their own record. */
@@ -211,7 +401,7 @@ class Access
     {
         $employee = Employee::where('user_id', $user->id)->first(['id', 'department_id']);
         $me = $employee?->id;
-        // A manager (a role that sees its team) leads their own department as well.
+        // A manager (a role that sees a department) leads their own department as well.
         $own = $employee?->department_id && collect($user->reaches('employee_profiles'))->contains(fn ($r) => $r['as']->id === $user->id && in_array($r['scope'], ['team', 'department'], true))
             ? [$employee->department_id] : [];
         $led = $me ? Department::withoutGlobalScopes()->where('company_id', $user->company_id)->where(fn ($q) => $q->where('head_id', $me)->orWhere('backup_head_id', $me))->pluck('id')->all() : [];
@@ -270,7 +460,7 @@ class Access
     /** Is this employee inside $user's reach on a scoped branch? */
     public static function reaches(User $user, Employee $employee, string $branch, ?string $also = null): bool
     {
-        if (collect($user->reaches($branch, $also))->contains('scope', 'all')) {
+        if (collect($user->reaches($branch, $also))->contains(fn ($r) => self::isEveryone($r))) {
             return true;
         }
 

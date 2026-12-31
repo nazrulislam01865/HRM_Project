@@ -13,7 +13,7 @@ use Illuminate\Database\Eloquent\Model;
 /** LA-16: the attendance terminals of the company. */
 class Terminals extends SetupPage
 {
-    protected string $branch = 'attendance_setup';
+    protected string $branch = 'attendance_devices';
 
     protected function model(): string
     {

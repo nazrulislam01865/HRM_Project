@@ -8,6 +8,11 @@
 */
 
 return [
+    'nav.access_approval' => '权限与审批',
+    'nav.overview' => '概览',
+    'nav.employee_access' => '员工权限',
+    'nav.roles_permissions' => '角色与权限',
+    'nav.audit_history' => '审计与历史',
     'nav.workspace' => '工作台',
     'nav.onboarding_profile' => '入职与档案',
     'nav.master_data_setup' => '基础数据设置',

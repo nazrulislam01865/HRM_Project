@@ -8,16 +8,16 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 
-/** While an approver is away, the delegate may decide what the approver would (limited to one workflow or all). */
+/** While an approver is away, the delegate may decide what the approver would (for some processes or all). It gives no access: the delegate must be allowed to approve it anyway. */
 class ApprovalDelegation extends Model
 {
     use BelongsToCompany;
 
-    protected $fillable = ['company_id', 'approver_id', 'delegate_id', 'starts_on', 'ends_on', 'scope', 'sync_leave', 'notify', 'is_active', 'created_by'];
+    protected $fillable = ['company_id', 'approver_id', 'delegate_id', 'starts_on', 'ends_on', 'processes', 'reason', 'sync_leave', 'notify', 'is_active', 'created_by'];
 
     protected function casts(): array
     {
-        return ['starts_on' => 'date', 'ends_on' => 'date', 'sync_leave' => 'boolean', 'notify' => 'boolean', 'is_active' => 'boolean'];
+        return ['processes' => 'array', 'starts_on' => 'date', 'ends_on' => 'date', 'sync_leave' => 'boolean', 'notify' => 'boolean', 'is_active' => 'boolean'];
     }
 
     public function approver(): BelongsTo
@@ -81,8 +81,8 @@ class ApprovalDelegation extends Model
         };
     }
 
-    public function covers(string $workflow): bool
+    public function covers(string $process): bool
     {
-        return $this->scope === 'all' ? (config("approvals.workflows.$workflow.delegable") ?? false) : $this->scope === $workflow;
+        return $this->processes === null || in_array($process, $this->processes, true);
     }
 }

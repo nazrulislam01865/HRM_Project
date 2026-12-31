@@ -31,7 +31,7 @@ return new class extends Migration
             }
             DB::table('roles')->insert([
                 'company_id' => $companyId, 'name' => $def['name'], 'slug' => 'line-manager', 'rank' => $def['rank'],
-                'is_system' => false, 'permissions' => json_encode(Access::normalize($def['permissions'])),
+                'is_system' => false, 'permissions' => json_encode(Access::normalize($def['permissions'] ?? [])),
                 'scopes' => json_encode($def['scopes']), 'created_at' => now(), 'updated_at' => now(),
             ]);
         }

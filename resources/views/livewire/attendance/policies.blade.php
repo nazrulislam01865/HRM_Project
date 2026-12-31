@@ -26,7 +26,7 @@
                 @if ($card['unused'])
                     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-100 bg-amber-50 px-5 py-3 text-sm text-amber-900" role="status">
                         <p>@foreach ($card['unused'] as $why)<span class="mr-2">{{ $why }}</span>@endforeach</p>
-                        @can('attendance_setup.view')<a href="{{ route('attendance.assignment') }}" wire:navigate class="font-semibold underline">Open assignment rules</a>@endcan
+                        @can('attendance_assignment.view')<a href="{{ route('attendance.assignment') }}" wire:navigate class="font-semibold underline">Open assignment rules</a>@endcan
                     </div>
                 @endif
 

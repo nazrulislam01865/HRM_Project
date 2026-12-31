@@ -7,63 +7,75 @@ use App\Models\ApprovalRule;
 use App\Models\AuditLog;
 use App\Models\Department;
 use App\Models\Employee;
+use App\Models\ProfileChangeRequest;
 use App\Models\Role;
 use App\Models\User;
-use App\Support\Access;
 use App\Support\ApprovalChain;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 /**
- * Finds the approver of a request from the requester's own record, not from a fixed person:
- * an employee asks, the system reads their Reporting Manager, and that manager receives it.
+ * Takes a request through the levels of its process (config/approvals.php, 'processes').
  *
- * Rules: nobody approves their own request; if the chosen type finds nobody the fallback type is used, then a Super Admin;
- * a delegate covers an absent approver; when the Reporting Manager changes, waiting requests follow the new manager
- * (unless the rule says otherwise); a workflow can have several steps, and the request is decided at the last one,
- * or at any step that rejects it; every assignment, reassignment and decision is written to the audit log.
+ * At each level the system reads the employee's own record to find the approver, then checks that this person is active,
+ * is not the one who asked, and holds "Approve" for the item with a data scope that reaches the employee. If not, the
+ * backup is tried, then the "no eligible approver" setting; otherwise the request is held (blocked) and HR is told.
+ * A delegate replaces an approver who is away, but only if they could approve it themself. A request keeps the levels
+ * and safeguards it was sent with, whatever is published later. Every step is written to the audit log.
  */
 class ApprovalRouting
 {
-    public const DEFAULT_TYPE = 'hr_representative';
+    private const PEOPLE = ['reporting_manager', 'second_level_manager', 'department_head', 'specific_employee', 'super_admin'];
 
-    /** The saved workflow, or the shipped one (config/approvals.php) until it is saved. */
-    public function rule(int $companyId, string $workflow): ApprovalRule
+    /** Type => how a waiting request remembers that several people may take it. */
+    private const POOLS = ['hr_representative' => 'hr', 'hr_manager' => 'hr_manager', 'branch_manager' => 'branch', 'system_role' => 'role', 'group' => 'group'];
+
+    /** The saved setup of a process, or the shipped one until it is saved. */
+    public function rule(int $companyId, string $process): ApprovalRule
     {
-        return ApprovalRule::withoutGlobalScopes()->where('company_id', $companyId)->where('workflow', $workflow)->first()
-            ?? new ApprovalRule(['company_id' => $companyId, 'workflow' => $workflow, 'approver_type' => self::DEFAULT_TYPE,
-                'steps' => config("approvals.workflows.$workflow.default_steps"), 'cases' => config("approvals.workflows.$workflow.default_cases")]);
+        return ApprovalRule::withoutGlobalScopes()->where('company_id', $companyId)->where('workflow', $process)->first() ?? ApprovalRule::shipped($companyId, $process);
     }
 
-    /**
-     * The HR approvers of a workflow: everyone who may approve it and, where the workflow names one, holds its HR
-     * permission too (so a Line Manager, or someone who only prepares HR data, is not one of them).
-     *
-     * @return Collection<int, User>
-     */
-    public static function hrApprovers(string $workflow, int $companyId): Collection
+    /** Does this process ask for approval now? Not when it is processed directly or was never published. */
+    public function required(int $companyId, string $process): bool
     {
-        $approve = config("approvals.workflows.$workflow.keys.1");
-        $also = config("approvals.workflows.$workflow.hr_key");
+        $rule = $this->rule($companyId, $process);
 
-        return $approve ? User::withPermission($approve, $companyId)->filter(fn (User $u) => $u->is_active && (! $also || $u->hasPermission($also)))->values() : collect();
+        return $rule->mode !== 'direct' && $rule->is_published;
     }
 
-    /** HR does not approve HR, and a Department Head answers to the Super Admin: their own requests skip the normal steps. */
-    public function goesToSuperAdmin(Employee $employee, string $workflow): bool
+    /** Refuse a new request of a process that is switched off. */
+    public function ensureOpen(int $companyId, string $process): void
     {
-        $def = config("approvals.workflows.$workflow");
-        if ($def['super_admin_only'] ?? false) {
-            return true;
+        if ($this->rule($companyId, $process)->mode === 'disabled') {
+            throw ValidationException::withMessages(['process' => config("approvals.processes.$process.label").' is switched off. No new requests can be sent.']);
         }
-        $user = $employee->user_id ? User::find($employee->user_id) : null;
-        if ($user?->isSuperAdmin()) {
-            return false;
-        }
+    }
 
-        return ($user && self::hrApprovers($workflow, $employee->company_id)->contains('id', $user->id))
-            || (($def['super_admin_for_heads'] ?? false) && Department::withoutGlobalScopes()->where('head_id', $employee->id)->exists());
+    /** Which process a stored request belongs to. */
+    public function processOf(string $workflow, int $subjectId): string
+    {
+        $subject = config("approvals.workflows.$workflow.model")::withoutGlobalScopes()->find($subjectId);
+
+        return match ($workflow) {
+            'profile_changes' => $this->profileProcess($subject),
+            'leave_requests' => $subject?->status === 'cancel_pending' ? 'leave_cancel' : 'leave',
+            'balance_adjustments' => 'balance_adjustment',
+            'attendance_corrections' => 'attendance_correction',
+            'wfh_requests' => 'attendance_regularization',
+            default => $subject->process,
+        };
+    }
+
+    /** Uploads alone are a document change, once that process is published. */
+    public function profileProcess(ProfileChangeRequest $request): string
+    {
+        $documents = collect($request->getAttribute('changes'))->pluck('key')->diff(['id_document', 'attachments'])->isEmpty();
+
+        return $documents && $this->rule($request->company_id, 'document_change')->is_published ? 'document_change' : 'personal_change';
     }
 
     /**
@@ -71,104 +83,153 @@ class ApprovalRouting
      *
      * @return array<string, mixed>
      */
-    public function facts(string $workflow, int $subjectId, Employee $employee): array
+    public function facts(string $workflow, int $subjectId, ?Employee $employee): array
     {
-        $model = config("approvals.workflows.$workflow.model");
-        $subject = $model ? $model::withoutGlobalScopes()->find($subjectId) : null;
+        $subject = config("approvals.workflows.$workflow.model")::withoutGlobalScopes()->find($subjectId);
 
-        return ['days' => abs((float) $subject?->getAttribute('days')), 'leave_type' => $subject?->getAttribute('leave_type_id'),
-            'cancellation' => $subject?->getAttribute('status') === 'cancel_pending' ? 'yes' : 'no',
-            'department' => $employee->department_id, 'employment_type' => $employee->employment_type];
+        return ['days' => $subject?->getAttribute('days') === null ? null : abs((float) $subject->getAttribute('days')), 'leave_type' => $subject?->getAttribute('leave_type_id')] + $this->about($employee);
+    }
+
+    /** @return array<string, mixed> */
+    private function about(?Employee $employee): array
+    {
+        return ['department' => $employee?->department_id, 'employment_type' => $employee?->employment_type, 'position' => $employee?->position_id];
+    }
+
+    /** Is this employee one of those the workflow applies to? The others take the shipped levels. */
+    public function applies(array $settings, ?Employee $employee): bool
+    {
+        $values = array_map('strval', $settings['applies_values'] ?? []);
+
+        return $employee === null || match ($settings['applies']) {
+            'permanent' => $employee->employment_type === 'Permanent',
+            'probation' => $employee->employment_type === 'Probation',
+            'departments' => in_array((string) $employee->department_id, $values, true),
+            'offices' => in_array((string) $employee->office_city, $values, true),
+            'employees' => in_array((string) $employee->id, $values, true),
+            default => true,
+        };
     }
 
     /**
-     * The steps a request takes: the Super Admin alone, those of the first special case that fits, or the normal ones.
+     * The levels a request takes: the normal ones, or what the first special case that fits says.
      *
      * @param  array<string, mixed>  $facts
      * @return array<int, array>
      */
-    public function steps(Employee $employee, string $workflow, array $facts = [], ?array $definition = null): array
+    public function steps(?Employee $employee, string $process, array $facts = [], ?array $definition = null): array
     {
-        if ($this->goesToSuperAdmin($employee, $workflow)) {
-            return [ApprovalRule::step(['type' => 'super_admin'])];
-        }
-        $definition ??= $this->rule($employee->company_id, $workflow)->definition();
-        $facts += ['department' => $employee->department_id, 'employment_type' => $employee->employment_type];
+        $definition ??= $this->definitionFor($employee, $process);
+        $facts += $this->about($employee);
         foreach ($definition['cases'] as $case) {
-            $fact = $facts[$case['field']] ?? null;
-            if ($fact !== null && ($case['field'] === 'days' ? (float) $fact > (float) $case['value'] : (string) $fact === (string) $case['value'])) {
-                return $case['steps'];
+            $days = $facts['days'] ?? null;
+            $fits = match ($case['field']) {
+                'days_over' => $days !== null && $days > (float) $case['value'],
+                'days_up_to' => $days !== null && $days <= (float) $case['value'],
+                'days_exactly' => $days !== null && (float) $days === (float) $case['value'],
+                default => ($facts[$case['field']] ?? null) !== null && (string) $facts[$case['field']] === (string) $case['value'],
+            };
+            if ($fits) {
+                return $case['action'] === 'add' ? [...$definition['steps'], ...$case['steps']] : $case['steps'];
             }
         }
 
         return $definition['steps'];
     }
 
+    /** @return array{steps: array<int, array>, cases: array<int, array>, settings: array<string, mixed>} */
+    private function definitionFor(?Employee $employee, string $process): array
+    {
+        $companyId = $employee?->company_id ?? auth()->user()->company_id;
+        $definition = $this->rule($companyId, $process)->inForce();
+
+        return $this->applies($definition['settings'], $employee) ? $definition : ApprovalRule::shipped($companyId, $process)->definition();
+    }
+
     /**
-     * Who should decide for $employee at a step (the first one when none is given). Null when nobody can.
+     * Who decides at a level. Null when nobody can.
      *
-     * @param  array<int, int>  $exclude  users who may not decide it, besides the employee
-     * @return array{approver: ?User, pool: ?string, role_id: ?int, resolved_as: string, used_fallback: bool}|null
+     * @param  array<int, int>  $exclude  users who may not decide it (whoever asked), besides the employee
+     * @param  array<int, int>  $away  users to treat as unavailable, for the test screen
+     * @return array{approver: ?User, pool: ?string, role_id: ?int, resolved_as: string, used_fallback: bool, users: Collection<int, User>}|null
      */
-    public function resolve(Employee $employee, string $workflow, ?array $step = null, array $exclude = []): ?array
+    public function resolve(?Employee $employee, string $process, ?array $step = null, array $exclude = [], string $missing = 'hold', array $away = [], ?int $companyId = null): ?array
     {
-        $step ??= $this->steps($employee, $workflow)[0];
-        $found = $this->byType($step['type'], $employee, $workflow, $step['employee_id'], $step['role_id'], $exclude);
-        if ($found) {
-            return $found + ['resolved_as' => $step['type'], 'used_fallback' => false];
+        $companyId ??= $employee?->company_id ?? auth()->user()->company_id;
+        $step = ApprovalRule::step($step ?? $this->steps($employee, $process)[0]);
+        $tries = [[$step['type'], $step['employee_id'], $step['role_id'], $step['group'], false], [$step['fallback_type'], $step['fallback_employee_id'], $step['fallback_role_id'], $step['fallback_group'], true]];
+        if ($missing !== 'hold') {
+            $tries[] = [$missing, null, null, null, true];
         }
-        foreach (array_filter([$step['fallback_type'], 'super_admin']) as $type) {
-            if ($found = $this->byType($type, $employee, $workflow, $step['fallback_employee_id'], $step['fallback_role_id'], $exclude)) {
-                return $found + ['resolved_as' => $type, 'used_fallback' => true];
+        foreach ($tries as [$type, $employeeId, $roleId, $group, $fallback]) {
+            if (! $type) {
+                continue;
             }
+            $named = $this->named($companyId, $type, $employee, $employeeId, $roleId, $group);
+            $able = $this->able($named, $employee, $process, $exclude, $away);
+            // Where every member has to agree, every member must be able to.
+            if ($able->isEmpty() || ($type === 'group' && $step['group_mode'] === 'all' && $able->count() < $named->count())) {
+                continue;
+            }
+
+            return ['approver' => in_array($type, self::PEOPLE, true) ? $named->first() : null, 'pool' => self::POOLS[$type] ?? null, 'role_id' => $roleId,
+                'resolved_as' => $type, 'used_fallback' => $fallback, 'users' => $able];
         }
 
         return null;
     }
 
-    /** @return array{approver: ?User, pool: ?string, role_id: ?int}|null */
-    private function byType(string $type, Employee $employee, string $workflow, ?int $employeeId, ?int $roleId, array $exclude): ?array
+    /** The people a type names for this employee, whether or not they may approve. @return Collection<int, User> */
+    private function named(int $companyId, string $type, ?Employee $employee, ?int $employeeId, ?int $roleId, ?string $group): Collection
     {
-        $ok = fn (?User $u) => $u && $this->eligible($u, $employee) && ! in_array($u->id, $exclude, true);
-        $person = fn (?User $u) => $ok($u) ? ['approver' => $u, 'pool' => null, 'role_id' => null] : null;
+        $department = $employee?->department_id ? Department::withoutGlobalScopes()->find($employee->department_id) : null;
+        $one = fn (?int $id) => collect([$this->userOf($id)])->filter()->values();
 
-        switch ($type) {
-            case 'reporting_manager':
-                return $person($this->userOf($employee->reporting_manager_id));
-            case 'second_level_manager':
-                $manager = $employee->reporting_manager_id ? Employee::withoutGlobalScopes()->find($employee->reporting_manager_id) : null;
+        return match ($type) {
+            'reporting_manager' => $one($employee?->reporting_manager_id),
+            'second_level_manager' => $one($employee?->reporting_manager_id ? Employee::withoutGlobalScopes()->whereKey($employee->reporting_manager_id)->value('reporting_manager_id') : null),
+            'department_head' => $one($department?->head_id),
+            'specific_employee' => $one($employeeId),
+            'super_admin' => User::superAdmins($companyId)->take(1),
+            'hr_representative' => self::hrAdministrators($companyId),
+            'system_role' => $roleId ? self::holders($companyId, fn (Role $r) => $r->id === $roleId) : collect(),
+            'hr_manager' => $this->byPosition($companyId, 'hr manager'),
+            'branch_manager' => $employee?->office_city ? $this->byPosition($companyId, 'branch manager', $employee->office_city) : collect(),
+            'group' => $this->group($companyId, (string) $group),
+            default => collect(),
+        };
+    }
 
-                return $person($this->userOf($manager?->reporting_manager_id));
-            case 'department_head':
-                $dept = $employee->department_id ? $employee->department()->withoutGlobalScopes()->first() : null;
+    /** @return Collection<int, User> */
+    public static function hrAdministrators(int $companyId): Collection
+    {
+        return self::holders($companyId, fn (Role $r) => $r->slug === 'admin');
+    }
 
-                return $person($this->userOf($dept?->head_id));
-            case 'specific_employee':
-                return $person($this->userOf($employeeId));
-            case 'super_admin':
-                return $person(User::superAdmins($employee->company_id)->first($ok));
-            case 'system_role':
-                return $roleId && $this->roleHolders($roleId, $employee->company_id)->contains($ok) ? ['approver' => null, 'pool' => 'role', 'role_id' => $roleId] : null;
-            case 'hr_representative':
-                return $this->hrPool($employee, $workflow, $exclude)->isNotEmpty() ? ['approver' => null, 'pool' => 'hr', 'role_id' => null] : null;
+    /** Active users who hold a role today, as their main role or beside it. @return Collection<int, User> */
+    private static function holders(int $companyId, \Closure $is): Collection
+    {
+        return User::where('company_id', $companyId)->where('is_active', true)->orderBy('id')->get()
+            ->filter(fn (User $u) => collect($u->accessGrants())->contains(fn ($g) => $g['role']->is_active !== false && $is($g['role'])))->values();
+    }
+
+    /** @return Collection<int, User> */
+    private function byPosition(int $companyId, string $position, ?string $office = null): Collection
+    {
+        return User::whereIn('id', Employee::withoutGlobalScopes()->where('company_id', $companyId)->whereNull('archived_at')->whereNotNull('user_id')->when($office, fn ($q) => $q->where('office_city', $office))
+            ->whereHas('position', fn (Builder $q) => $q->withoutGlobalScopes()->whereRaw('lower(name) = ?', [$position]))->select('user_id'))->orderBy('id')->get();
+    }
+
+    /** HR Review Group: HR Administrators and HR Executives. Management Review Group: department heads and Super Administrators. @return Collection<int, User> */
+    private function group(int $companyId, string $group): Collection
+    {
+        if ($group === 'management') {
+            $heads = Department::withoutGlobalScopes()->where('company_id', $companyId)->where('is_active', true)->whereNotNull('head_id')->pluck('head_id');
+
+            return User::whereIn('id', Employee::withoutGlobalScopes()->whereIn('id', $heads)->whereNotNull('user_id')->select('user_id'))->get()->concat(User::superAdmins($companyId))->unique('id')->values();
         }
 
-        return null;
-    }
-
-    /** HR approvers whose data scope reaches this employee; a Super Admin only when there is nobody else. @return Collection<int, User> */
-    private function hrPool(Employee $employee, string $workflow, array $exclude = []): Collection
-    {
-        return User::firstLine(self::hrApprovers($workflow, $employee->company_id)
-            ->filter(fn (User $u) => $this->eligible($u, $employee) && ! in_array($u->id, $exclude, true) && Access::reaches($u, $employee, $workflow)));
-    }
-
-    /** Whoever made the request on the employee's behalf never decides it. @return array<int, int> */
-    private function makers(string $workflow, int $subjectId): array
-    {
-        $column = config("approvals.workflows.$workflow.maker");
-
-        return $column ? array_filter([(int) config("approvals.workflows.$workflow.model")::withoutGlobalScopes()->whereKey($subjectId)->value($column)]) : [];
+        return self::holders($companyId, fn (Role $r) => in_array($r->slug, ['admin', 'hr-executive'], true));
     }
 
     private function userOf(?int $employeeId): ?User
@@ -178,65 +239,71 @@ class ApprovalRouting
         return $userId ? User::find($userId) : null;
     }
 
-    /** Active, and never the requester. */
-    private function eligible(User $user, Employee $employee): bool
+    /** Those who may approve it, each replaced by their delegate when they are away. @return Collection<int, User> */
+    private function able(Collection $named, ?Employee $employee, string $process, array $exclude = [], array $away = []): Collection
     {
-        return $user->is_active && $user->id !== $employee->user_id;
+        return $named->map(function (User $u) use ($employee, $process, $exclude, $away) {
+            $delegate = ApprovalChain::cover($u, $process)->pluck('delegate')->first(fn (User $d) => $this->eligible($d, $employee, $process, $exclude, $away));
+
+            return $delegate ?? ($this->eligible($u, $employee, $process, $exclude, $away) ? $u : null);
+        })->filter()->unique('id')->values();
     }
 
-    /** @return Collection<int, User> */
-    private function roleHolders(int $roleId, int $companyId): Collection
+    /** Active, not the one who asked, and allowed to approve this item for this employee. */
+    public function eligible(User $user, ?Employee $employee, string $process, array $exclude = [], array $away = []): bool
     {
-        return User::where('company_id', $companyId)->where('is_active', true)->get()
-            ->filter(fn (User $u) => $u->role_id === $roleId || collect($u->accessGrants())->contains(fn ($g) => $g['role']->id === $roleId))->values();
+        return $user->is_active && ! in_array($user->id, [...$exclude, ...$away], true) && ($employee === null || ($user->company_id === $employee->company_id && $user->id !== $employee->user_id))
+            && $user->may(config("approvals.processes.$process.item").'.approve', $employee);
     }
 
     /**
-     * Route a new request to its first step. Replaces any waiting assignment for the same request. When nobody can decide,
-     * the employee is told straight away (null), except for profile changes, which are kept and shown as blocked.
-     * An assignment that comes back "approved" means the workflow needs no approval: the caller applies the request.
+     * Send a new request to its first level. Replaces a waiting assignment of the same request. An assignment that comes back
+     * "approved" means the process needs no approval: the caller applies the request.
      */
-    public function assign(string $workflow, int $subjectId, Employee $employee): ?ApprovalAssignment
+    public function assign(string $workflow, int $subjectId, ?Employee $employee, ?string $process = null): ApprovalAssignment
     {
-        ApprovalAssignment::withoutGlobalScopes()->where('workflow', $workflow)->where('subject_id', $subjectId)->where('status', 'pending')->delete();
-        $steps = $this->steps($employee, $workflow, $this->facts($workflow, $subjectId, $employee));
-        if (! $this->rule($employee->company_id, $workflow)->required && ! config("approvals.workflows.$workflow.always")) {
-            $this->log($employee->company_id, 'Approved automatically', $workflow, $employee, ['reason' => 'this workflow needs no approval']);
+        $process ??= $this->processOf($workflow, $subjectId);
+        $companyId = $employee?->company_id ?? auth()->user()->company_id;
+        $this->ensureOpen($companyId, $process);
+        $before = $this->current($workflow, $subjectId);
+        $before?->delete();
+        $new = ['company_id' => $companyId, 'workflow' => $workflow, 'process' => $process, 'subject_id' => $subjectId, 'employee_id' => $employee?->id, 'requester_id' => auth()->id() ?? $employee?->user_id];
+        if (! $this->required($companyId, $process)) {
+            $this->log($companyId, 'Processed without approval', $process, $employee, ['reason' => 'this process needs no approval']);
 
-            return ApprovalAssignment::withoutGlobalScopes()->create(['company_id' => $employee->company_id, 'workflow' => $workflow, 'subject_id' => $subjectId,
-                'employee_id' => $employee->id, 'resolved_as' => 'automatic', 'status' => 'approved', 'decided_at' => now(), 'route' => []]);
+            return ApprovalAssignment::withoutGlobalScopes()->create($new + ['resolved_as' => 'automatic', 'status' => 'approved', 'decided_at' => now(), 'route' => []]);
         }
-        $route = $this->resolve($employee, $workflow, $steps[0], $this->makers($workflow, $subjectId));
-        if (! $route) {
-            $this->log($employee->company_id, 'Approval could not be routed', $workflow, $employee, ['reason' => 'no eligible approver, fallback or Super Admin']);
+        $definition = $this->definitionFor($employee, $process);
 
-            return $workflow === 'profile_changes' ? $this->place($workflow, $subjectId, $employee, $steps, 1, null) : null;
-        }
-
-        return $this->place($workflow, $subjectId, $employee, $steps, 1, $route);
+        return $this->place($new + ['route' => $this->steps($employee, $process, $this->facts($workflow, $subjectId, $employee), $definition), 'settings' => $definition['settings']], $employee, 1);
     }
 
-    /** Put a request in front of the people of one step and tell them. Without a route it is blocked until someone reassigns it. */
-    private function place(string $workflow, int $subjectId, Employee $employee, array $steps, int $number, ?array $route): ApprovalAssignment
+    /** Put a request in front of the people of one level and tell them, or hold it when there is nobody. */
+    private function place(array $request, ?Employee $employee, int $number, ?array $route = null): ApprovalAssignment
     {
-        $assignment = ApprovalAssignment::withoutGlobalScopes()->create([
-            'company_id' => $employee->company_id, 'workflow' => $workflow, 'subject_id' => $subjectId, 'employee_id' => $employee->id,
-            'approver_id' => ($route['approver'] ?? null)?->id, 'pool' => $route['pool'] ?? null, 'role_id' => $route['role_id'] ?? null,
-            'resolved_as' => $route['resolved_as'] ?? 'nobody', 'used_fallback' => $route['used_fallback'] ?? false, 'step' => $number, 'route' => $steps,
-        ]);
+        $exclude = array_filter([$request['requester_id']]);
+        $route ??= $this->resolve($employee, $request['process'], $request['route'][$number - 1], $exclude, $request['settings']['missing'] ?? 'hold', companyId: $request['company_id']);
+        $assignment = ApprovalAssignment::withoutGlobalScopes()->create($request + ['approver_id' => ($route['approver'] ?? null)?->id, 'pool' => $route['pool'] ?? null, 'role_id' => $route['role_id'] ?? null,
+            'resolved_as' => $route['resolved_as'] ?? 'nobody', 'used_fallback' => $route['used_fallback'] ?? false, 'step' => $number]);
         if (! $route) {
+            $this->hold($assignment);
+
             return $assignment;
         }
-        $this->log($employee->company_id, 'Approval assigned', $workflow, $employee, ['approver' => $this->label($assignment), 'type' => $this->typeLabel($assignment->resolved_as)]
-            + (count($steps) > 1 ? ['step' => $number.' of '.count($steps)] : [])
-            + ($assignment->used_fallback ? ['fallback used' => 'yes'] : []));
-        // A pool of HR approvers is told by the module itself (it already notifies its reviewers), but only about the first step.
-        if ($assignment->pool !== 'hr' || $workflow !== 'profile_changes' || $number > 1) {
-            $this->notifyAll($this->deciders($assignment), 'Approval waiting: '.config("approvals.workflows.$workflow.label"),
-                $employee->display_name.' sent a request for your decision.', url('/approvals'), $assignment->id);
-        }
+        $steps = count($request['route']);
+        $this->log($assignment->company_id, 'Approval assigned', $assignment->process, $employee, ['approver' => $this->label($assignment), 'type' => $this->typeLabel($assignment->resolved_as)]
+            + ($steps > 1 ? ['level' => $number.' of '.$steps] : []) + ($assignment->used_fallback ? ['backup used' => 'yes'] : []));
+        $this->notifyAll($route['users'], 'Approval waiting: '.$assignment->processLabel(), $assignment->about().' sent a request for your decision.', url('/approvals'), $assignment->id);
 
         return $assignment;
+    }
+
+    /** Nobody can decide it: tell those who can put it right. */
+    private function hold(ApprovalAssignment $a): void
+    {
+        $this->log($a->company_id, 'Approval blocked', $a->process, $a->employee, ['level' => $a->step, 'reason' => 'no eligible approver with permission and scope']);
+        $people = self::hrAdministrators($a->company_id)->concat(User::superAdmins($a->company_id))->unique('id');
+        $this->notifyAll($people, 'Request on hold: '.$a->processLabel(), 'No one can approve level '.$a->step.' of the request of '.$a->about().'. Reassign it or correct the setup.', url('/approval-monitoring'), $a->id);
     }
 
     /** The assignment a request is waiting on, if any. */
@@ -246,7 +313,7 @@ class ApprovalRouting
     }
 
     /**
-     * Every step this request went through since it was last sent, oldest first.
+     * Every level this request went through since it was last sent, oldest first.
      *
      * @return Collection<int, ApprovalAssignment>
      */
@@ -257,216 +324,266 @@ class ApprovalRouting
         return $rows->slice(max(0, (int) $rows->keys()->last(fn ($i) => $rows[$i]->step === 1)))->values();
     }
 
+    /** Users who may never decide this request. @return array<int, int> */
+    private function excluded(ApprovalAssignment $a): array
+    {
+        return array_values(array_filter([$a->requester_id, $a->employee?->user_id]));
+    }
+
     /**
-     * The step after the current one, leaving out steps whose approver already approved this request.
+     * The level after the current one, leaving out a level that would ask the same person again at once.
      *
-     * @return array{0: int, 1: ?array}|null [step number, route], null when the current step is the last
+     * @return array{0: int, 1: ?array}|null [level, who], null when the current level is the last
      */
     public function next(ApprovalAssignment $a, User $by): ?array
     {
-        $employee = Employee::withoutGlobalScopes()->findOrFail($a->employee_id);
         $steps = $a->route ?? [];
-        $skip = $this->rule($a->company_id, $a->workflow)->skip_duplicate;
-        $exclude = $this->makers($a->workflow, $a->subject_id);
-        $done = $this->trail($a->workflow, $a->subject_id)->where('status', 'approved')->pluck('decided_by')->push($by->id)->filter();
         for ($number = $a->step + 1; $number <= count($steps); $number++) {
-            $route = $this->resolve($employee, $a->workflow, $steps[$number - 1], $exclude);
-            $asked = match (true) {
-                ! $route => collect(),
-                $route['approver'] !== null => collect([$route['approver']->id]),
-                $route['pool'] === 'role' => $this->roleHolders((int) $route['role_id'], $a->company_id)->pluck('id'),
-                default => $this->hrPool($employee, $a->workflow, $exclude)->pluck('id'),
-            };
-            if (! ($skip && $asked->intersect($done)->isNotEmpty())) {
-                return [$number, $route];
+            $route = $this->resolve($a->employee, $a->process, $steps[$number - 1], $this->excluded($a), $a->settings['missing'] ?? 'hold', companyId: $a->company_id);
+            if (($a->settings['duplicate'] ?? true) && $route && $route['users']->contains('id', $by->id) && $a->level()['group_mode'] !== 'all') {
+                continue;
             }
+
+            return [$number, $route];
         }
 
         return null;
     }
 
     /**
-     * An approval at the current step: true when it moved to a next step, false when it was the last word and the caller
-     * should apply the request. $final (an override) ends it here.
+     * An approval at the current level: true when others still have to approve, false when it was the last word and the
+     * caller should apply the request. An override approves this level only.
      */
-    public function advance(string $workflow, int $subjectId, ?User $by, string $note = '', bool $final = false): bool
+    public function advance(string $workflow, int $subjectId, ?User $by, string $note = '', bool $override = false): bool
     {
         $a = $this->current($workflow, $subjectId);
-        if (! $a || ! $by || $final || ! ($next = $this->next($a, $by))) {
+        if (! $a || ! $by) {
             return false;
         }
-        $employee = Employee::withoutGlobalScopes()->findOrFail($a->employee_id);
+        if ($a->pool === 'group' && $a->level()['group_mode'] === 'all' && ! $override) {
+            $agreed = array_values(array_unique([...($a->approvals ?? []), $by->id]));
+            $a->update(['approvals' => $agreed]);
+            if ($this->members($a)->pluck('id')->diff($agreed)->isNotEmpty()) {
+                $this->log($a->company_id, 'Approval by a group member', $a->process, $a->employee, ['by' => $by->name] + ($note !== '' ? ['note' => $note] : []));
+
+                return true;
+            }
+        }
+        $next = $this->next($a, $by);
+        for ($skipped = $a->step + 1; $skipped < ($next[0] ?? count($a->route ?? []) + 1); $skipped++) {
+            $this->log($a->company_id, 'Approval level skipped', $a->process, $a->employee, ['level' => $skipped, 'reason' => $by->name.' already approved the level before it']);
+        }
+        if (! $next) {
+            return false;
+        }
         $this->close($a, 'approved', $by, $note);
-        $placed = $this->place($workflow, $subjectId, $employee, $a->route, ...$next);
-        if ($employee->user_id) {
-            $this->tell(User::find($employee->user_id), 'approval-progress', 'Approved by '.$by->name.', one more step',
-                config("approvals.workflows.$workflow.label").': now with '.$this->label($placed).'.', url('/my-requests'));
+        $placed = $this->place($a->only(['company_id', 'workflow', 'process', 'subject_id', 'employee_id', 'requester_id', 'route', 'settings']), $a->employee, ...$next);
+        if ($to = User::find($a->requester_id)) {
+            $this->tell($to, 'approval-progress', 'Approved by '.$by->name.', one more level', $a->processLabel().': now with '.$this->label($placed).'.', url('/my-requests'));
         }
 
         return true;
     }
 
-    /** Refuse a decision by anyone but the approver of the current step, checked again once the request is locked. */
-    public function authorize(string $workflow, int $subjectId, User $by, bool $final = false): void
+    /** Refuse a decision by anyone but the approver of the current level, checked again once the request is locked. */
+    public function authorize(string $workflow, int $subjectId, User $by, bool $override = false, bool $approve = true): void
     {
         $a = $this->current($workflow, $subjectId);
-        abort_if($a && ! ($final ? $this->mayOverride($by, $a) : $this->canDecide($by, $a)), 403, 'This request is not assigned to you, or it was already decided.');
+        abort_if($a && ! ($override ? $this->mayOverride($by, $a) : $this->canDecide($by, $a)), 403, 'This request is not assigned to you, or it was already decided.');
+        abort_if($a && ! $approve && ! $this->mayAct($by, $a, 'reject'), 403, 'Your role does not include rejecting this.');
     }
 
-    /** May this user see to someone else's waiting request (reassign, or decide it over the approver's head)? Never their own. */
-    public function mayManage(User $user, ApprovalAssignment $a, string $action): bool
+    /** "reject" and "request_information" are actions of their own. */
+    public function mayAct(User $user, ApprovalAssignment $a, string $action): bool
     {
-        $employee = Employee::withoutGlobalScopes()->find($a->employee_id);
-
-        return $a->status === 'pending' && $user->company_id === $a->company_id && $employee && $employee->user_id !== $user->id
-            && $user->hasPermission('approval_monitoring.'.$action) && Access::reaches($user, $employee, $a->workflow)
-            && ! in_array($user->id, $this->makers($a->workflow, $a->subject_id), true)
-            // What belongs to a Super Admin (requests of HR and Department Heads) stays with one.
-            && ($user->isSuperAdmin() || (! $this->isForSuperAdmin($a) && $a->resolved_as !== 'super_admin'));
+        return $user->may(config("approvals.processes.{$a->process}.item").'.'.$action, $a->employee);
     }
 
+    /** May this user move someone else's waiting request along (reassign, escalate, remind)? Never their own. */
+    public function mayManage(User $user, ApprovalAssignment $a): bool
+    {
+        return $a->status === 'pending' && $user->company_id === $a->company_id && ! in_array($user->id, $this->excluded($a), true) && $user->may('approval_monitoring.reassign', $a->employee);
+    }
+
+    /** Only a Super Administrator approves a level in place of its approver. */
     public function mayOverride(User $user, ApprovalAssignment $a): bool
     {
-        return $this->mayManage($user, $a, 'override');
+        return $a->status === 'pending' && $user->company_id === $a->company_id && $user->isSuperAdmin() && ! in_array($user->id, $this->excluded($a), true);
     }
 
-    private function isForSuperAdmin(ApprovalAssignment $a): bool
-    {
-        return ($a->route[$a->step - 1]['type'] ?? null) === 'super_admin';
-    }
-
-    /** People a waiting request can be given to: active, not the requester or maker, and Super Admins only for what is theirs. @return Collection<int, User> */
+    /** People a waiting request can be given to: anyone who could approve it. @return Collection<int, User> */
     public function candidates(ApprovalAssignment $a): Collection
     {
-        $employee = Employee::withoutGlobalScopes()->find($a->employee_id);
-        $people = $this->isForSuperAdmin($a) ? User::superAdmins($a->company_id) : User::where('company_id', $a->company_id)->where('is_active', true)->orderBy('name')->get();
-
-        return $people->filter(fn (User $u) => $this->eligible($u, $employee) && ! in_array($u->id, $this->makers($a->workflow, $a->subject_id), true))->values();
+        return User::where('company_id', $a->company_id)->where('is_active', true)->orderBy('name')->get()
+            ->filter(fn (User $u) => $this->eligible($u, $a->employee, $a->process, $this->excluded($a)))->values();
     }
 
     public function reassign(ApprovalAssignment $a, User $to, string $reason, User $by): void
     {
-        abort_unless($this->mayManage($by, $a, 'reassign') && $this->candidates($a)->contains('id', $to->id), 403);
-        $employee = Employee::withoutGlobalScopes()->find($a->employee_id);
+        abort_unless($this->mayManage($by, $a) && $this->candidates($a)->contains('id', $to->id), 403);
+        $this->move($a, ['approver_id' => $to->id, 'pool' => null, 'role_id' => null, 'resolved_as' => 'reassigned', 'used_fallback' => false], 'Approval reassigned', $reason, $by);
+    }
+
+    /**
+     * Send a waiting request to the escalation authority of its level, or hold it when there is none.
+     *
+     * @return bool did someone receive it?
+     */
+    public function escalate(ApprovalAssignment $a, string $reason, ?User $by = null): bool
+    {
+        abort_if($by && ! $this->mayManage($by, $a), 403);
+        $type = $a->level()['escalate_to'];
+        $found = $this->resolve($a->employee, $a->process, ['type' => $type], $this->excluded($a), companyId: $a->company_id);
+        $this->move($a, $found
+            ? ['approver_id' => $found['approver']?->id, 'pool' => $found['pool'], 'role_id' => null, 'resolved_as' => $type, 'used_fallback' => false, 'escalated_at' => now(), 'reminded_at' => null]
+            : ['approver_id' => null, 'pool' => null, 'role_id' => null, 'resolved_as' => 'nobody', 'used_fallback' => false, 'escalated_at' => now()], 'Approval escalated', $reason, $by);
+
+        return $found !== null;
+    }
+
+    private function move(ApprovalAssignment $a, array $to, string $event, string $reason, ?User $by): void
+    {
         $before = $this->label($a);
-        $a->update(['approver_id' => $to->id, 'pool' => null, 'role_id' => null, 'resolved_as' => 'reassigned', 'used_fallback' => false,
-            'history' => [...($a->history ?? []), ['from' => $before, 'at' => now()->toDateTimeString(), 'by' => $by->name, 'reason' => $reason]]]);
-        $this->log($a->company_id, 'Approval reassigned', $a->workflow, $employee, ['from' => $before, 'to' => $to->name, 'because' => $reason]);
-        $this->notifyAll($this->deciders($a), 'Approval reassigned to you', $employee->display_name.'\'s waiting request now comes to you.', url('/approvals'), $a->id);
+        $a->update($to + ['approvals' => null, 'history' => [...($a->history ?? []), ['from' => $before, 'at' => now()->toDateTimeString(), 'by' => $by?->name ?? 'System', 'event' => $event, 'reason' => $reason]]]);
+        $this->log($a->company_id, $event, $a->process, $a->employee, ['from' => $before, 'to' => $this->label($a), 'because' => $reason]);
+        $a->isBlocked() ? $this->hold($a) : $this->notifyAll($this->deciders($a), $event.': '.$a->processLabel(), 'The waiting request of '.$a->about().' now comes to you.', url('/approvals'), $a->id);
     }
 
     /** Ask everyone who can decide it to look at it. */
     public function remind(ApprovalAssignment $a): int
     {
         $people = $this->deciders($a);
-        $this->notifyAll($people, 'Reminder: '.config("approvals.workflows.{$a->workflow}.label"), $a->employee->display_name.'\'s request still waits for your decision.', url('/approvals'), $a->id);
+        $this->notifyAll($people, 'Reminder: '.$a->processLabel(), 'The request of '.$a->about().' still waits for your decision.', url('/approvals'), $a->id);
 
         return $people->count();
     }
 
-    /** The approver needs to know something first. The request stays with them. */
+    /** The approver needs to know something first. The clock stops until the person who asked sends it again. */
     public function askInfo(ApprovalAssignment $a, string $question, User $by): void
     {
-        abort_unless($this->canDecide($by, $a) && $a->employee->user_id && config("approvals.workflows.{$a->workflow}.own"), 403);
+        abort_unless($this->canDecide($by, $a) && $this->mayAct($by, $a, 'request_information') && $a->requester_id, 403);
         $a->update(['info_question' => $question, 'info_reply' => null, 'info_asked_at' => now()]);
-        $this->log($a->company_id, 'Approval information asked', $a->workflow, $a->employee, ['question' => $question]);
-        $this->tell(User::find($a->employee->user_id), 'approval-info', $by->name.' needs more information', $question, url('/my-requests'));
+        $this->log($a->company_id, 'Approval information asked', $a->process, $a->employee, ['by' => $by->name, 'question' => $question]);
+        $this->tell(User::find($a->requester_id), 'approval-info', $by->name.' needs more information', $question, url('/my-requests'));
     }
 
-    public function replyInfo(ApprovalAssignment $a, string $reply, User $by): void
+    /** The answer sends the request through its approval again, by the setup in force now. */
+    public function resubmit(ApprovalAssignment $a, string $reply, User $by): void
     {
-        abort_unless($a->waitsForInfo() && $a->employee->user_id === $by->id, 403);
+        abort_unless($a->waitsForInfo() && $a->requester_id === $by->id, 403);
+        $this->ensureOpen($a->company_id, $a->process);
+        $question = $a->info_question;
         $a->update(['info_reply' => $reply]);
-        $this->log($a->company_id, 'Approval information given', $a->workflow, $a->employee, ['reply' => $reply]);
-        $this->notifyAll($this->deciders($a), $a->employee->display_name.' answered your question', $reply, url('/approvals'), $a->id);
+        $this->log($a->company_id, 'Request sent again', $a->process, $a->employee, ['reply' => $reply]);
+        $new = $this->assign($a->workflow, $a->subject_id, $a->employee, $a->process);
+        $new->update(['info_question' => $question, 'info_reply' => $reply, 'info_asked_at' => $a->info_asked_at]);
+        if ($new->status === 'approved') {
+            app(ApprovalDecision::class)->apply($new);
+        }
     }
 
     /**
-     * Who each step finds for this employee, in words. For the simulator, the access preview and the request timeline.
+     * Who each level finds for this employee, in words. For the test screen, the access preview and the request timeline.
      *
-     * @return array<int, array{type: string, who: string, found: bool, fallback: bool}>
+     * @param  array<int, int>  $exclude
+     * @param  array<int, int>  $away
+     * @return array<int, array{type: string, who: string, found: bool, fallback: bool, skipped: bool, why: string}>
      */
-    public function preview(Employee $employee, string $workflow, array $steps): array
+    public function preview(?Employee $employee, string $process, array $steps, array $exclude = [], array $settings = [], array $away = []): array
     {
-        return array_map(function (array $step) use ($employee, $workflow) {
-            $step = ApprovalRule::step($step);
-            $route = $this->resolve($employee, $workflow, $step);
+        $settings += config('approvals.settings');
+        $last = null;
 
-            return ['type' => $this->typeLabel($route['resolved_as'] ?? $step['type']), 'found' => $route !== null, 'fallback' => $route['used_fallback'] ?? false,
-                'who' => $route ? $this->label(new ApprovalAssignment(['approver_id' => $route['approver']?->id, 'pool' => $route['pool'], 'role_id' => $route['role_id'], 'resolved_as' => $route['resolved_as']])) : 'Nobody'];
+        return array_map(function (array $step) use ($employee, $process, $exclude, $settings, $away, &$last) {
+            $step = ApprovalRule::step($step);
+            $route = $this->resolve($employee, $process, $step, $exclude, $settings['missing'], $away);
+            $names = $route ? $route['users']->pluck('name') : collect();
+            // The same single person twice in a row is asked once.
+            $skipped = $settings['duplicate'] && $route && $last !== null && $route['users']->contains('id', $last);
+            if ($route && ! $skipped) {
+                $last = $route['users']->count() === 1 ? $route['users']->first()->id : null;
+            }
+
+            return ['type' => $this->stepLabel($step), 'found' => $route !== null, 'fallback' => $route['used_fallback'] ?? false, 'skipped' => $skipped,
+                'who' => $route ? $names->take(3)->implode(', ').($names->count() > 3 ? ' +'.($names->count() - 3) : '') : 'Nobody',
+                'why' => match (true) {
+                    ! $route => 'No eligible approver with permission and scope.',
+                    $skipped => 'Same person as the level before: asked once.',
+                    $route['used_fallback'] => $this->typeLabel($step['type']).' cannot approve it, so the backup ('.$this->typeLabel($route['resolved_as']).') does.',
+                    default => 'Active, allowed to approve, and the scope covers this employee.',
+                }];
         }, $steps);
     }
 
-    /** The Reporting Manager changed: send the employee's waiting requests to whoever the rule now finds. */
-    public function reassignPending(Employee $employee, string $because = 'reporting manager changed'): int
+    /** "Specific role: Auditor", "HR Review Group (all members)"... */
+    public function stepLabel(array $step, string $prefix = ''): string
+    {
+        return match ($step[$prefix.'type'] ?? null) {
+            null => 'None',
+            'system_role' => (string) (Role::withoutGlobalScopes()->find($step[$prefix.'role_id'])?->name ?? 'Specific role'),
+            'specific_employee' => (string) (Employee::withoutGlobalScopes()->find($step[$prefix.'employee_id'])?->display_name ?? 'Specific user'),
+            'group' => config('approvals.groups')[$step[$prefix.'group']] ?? 'Approval group',
+            default => $this->typeLabel($step[$prefix.'type']),
+        };
+    }
+
+    /**
+     * Requests keep their approver when a reporting manager changes. Only those nobody can decide any more, or that were
+     * on hold, are looked at again.
+     */
+    public function reassignPending(?Employee $employee = null, string $because = 'the approver can no longer decide it', ?int $companyId = null): int
     {
         $moved = 0;
-        $waiting = ApprovalAssignment::withoutGlobalScopes()->where('employee_id', $employee->id)->where('status', 'pending')->get();
-        foreach ($waiting as $assignment) {
-            if (! $this->rule($employee->company_id, $assignment->workflow)->reassign_pending) {
+        $waiting = ApprovalAssignment::withoutGlobalScopes()->with('employee')->where('status', 'pending')->whereNotNull('process')
+            ->when($employee, fn ($q) => $q->where('employee_id', $employee->id))->when($companyId, fn ($q) => $q->where('company_id', $companyId))->get();
+        foreach ($waiting as $a) {
+            if ($this->deciders($a)->isNotEmpty() || ! ($route = $this->resolve($a->employee, $a->process, $a->level(), $this->excluded($a), $a->settings['missing'] ?? 'hold', companyId: $a->company_id))) {
                 continue;
             }
-            // Someone chose this approver by hand: only replace them when they can no longer decide.
-            if ($assignment->resolved_as === 'reassigned' && $this->deciders($assignment)->isNotEmpty()) {
-                continue;
-            }
-            $route = $this->resolve($employee, $assignment->workflow, $assignment->route[$assignment->step - 1] ?? null, $this->makers($assignment->workflow, $assignment->subject_id));
-            if (! $route || ($route['approver']?->id === $assignment->approver_id && $route['pool'] === $assignment->pool && $route['role_id'] === $assignment->role_id)) {
-                continue;
-            }
-            $before = $this->label($assignment);
-            $history = [...($assignment->history ?? []), ['from' => $before, 'at' => now()->toDateTimeString(), 'by' => auth()->user()?->name ?? 'System']];
-            $assignment->update(['approver_id' => $route['approver']?->id, 'pool' => $route['pool'], 'role_id' => $route['role_id'],
-                'resolved_as' => $route['resolved_as'], 'used_fallback' => $route['used_fallback'], 'history' => $history]);
-            $this->log($employee->company_id, 'Approval reassigned', $assignment->workflow, $employee, ['from' => $before, 'to' => $this->label($assignment), 'because' => $because]);
-            $this->notifyAll($this->deciders($assignment), 'Approval reassigned to you',
-                $employee->display_name.'\'s waiting request now comes to you.', url('/approvals'), $assignment->id);
+            $this->move($a, ['approver_id' => $route['approver']?->id, 'pool' => $route['pool'], 'role_id' => $route['role_id'], 'resolved_as' => $route['resolved_as'], 'used_fallback' => $route['used_fallback']],
+                'Approval reassigned', $because, auth()->user());
             $moved++;
         }
 
         return $moved;
     }
 
-    /** People who may decide this assignment right now (the approver or pool, plus anyone covering for the approver). @return Collection<int, User> */
-    public function deciders(ApprovalAssignment $a): Collection
+    /** Everyone the level asks, able to approve today (a delegate in place of whoever is away). @return Collection<int, User> */
+    private function members(ApprovalAssignment $a): Collection
     {
-        $employee = Employee::withoutGlobalScopes()->find($a->employee_id);
-        $people = match (true) {
+        $step = $a->level();
+        $prefix = $a->used_fallback ? 'fallback_' : '';
+        $named = match (true) {
             $a->approver_id !== null => User::whereKey($a->approver_id)->get(),
-            $a->pool === 'role' => $this->roleHolders((int) $a->role_id, $a->company_id),
-            // Nobody was found when it was sent: an HR approver added since can take it.
-            $employee !== null && ($a->pool === 'hr' || $a->resolved_as === 'nobody') => $this->hrPool($employee, $a->workflow, $this->makers($a->workflow, $a->subject_id)),
+            $a->pool !== null && ($type = array_search($a->pool, self::POOLS, true)) => $this->named($a->company_id, $type, $a->employee, null, $a->role_id, $step[$prefix.'group'] ?? null),
             default => collect(),
         };
-        $covering = $people->flatMap(fn (User $u) => ApprovalChain::cover($u, $a->workflow)->pluck('delegate'))->filter();
 
-        $makers = $this->makers($a->workflow, $a->subject_id);
-
-        return $people->merge($covering)->unique('id')->filter(fn (User $u) => $u->is_active && $u->id !== $employee?->user_id && ! in_array($u->id, $makers, true))->values();
+        return $this->able($named, $a->employee, (string) $a->process, $this->excluded($a));
     }
 
-    /** May this user decide this assignment? Waiting, assigned to them (or to someone they cover) and never their own request. */
+    /** People who may decide this assignment right now. @return Collection<int, User> */
+    public function deciders(ApprovalAssignment $a): Collection
+    {
+        return $this->members($a)->whereNotIn('id', $a->approvals ?? [])->values();
+    }
+
+    /** May this user decide this assignment? Waiting, with them (or with someone they cover for) and never their own request. */
     public function canDecide(User $user, ApprovalAssignment $a): bool
     {
-        if ($a->status !== 'pending' || $user->company_id !== $a->company_id) {
-            return false;
-        }
-        $employee = Employee::withoutGlobalScopes()->find($a->employee_id);
-        if ($employee?->user_id === $user->id) {
-            return false;
-        }
-
-        return $this->deciders($a)->contains('id', $user->id);
+        return $a->status === 'pending' && $a->process !== null && $user->company_id === $a->company_id && $this->deciders($a)->contains('id', $user->id);
     }
 
     /** Waiting items this user is the approver for. @return Collection<int, ApprovalAssignment> */
     public function waitingFor(User $user): Collection
     {
-        return ApprovalAssignment::withoutGlobalScopes()->with('employee')->where('company_id', $user->company_id)->where('status', 'pending')
+        $processes = array_keys(array_filter(config('approvals.processes'), fn ($p) => $user->may($p['item'].'.approve')));
+
+        return ApprovalAssignment::withoutGlobalScopes()->with('employee')->where('company_id', $user->company_id)->where('status', 'pending')->whereIn('process', $processes)
             ->oldest()->get()->filter(fn (ApprovalAssignment $a) => $this->canDecide($user, $a))->values();
     }
 
-    /** The request was decided: close its assignment and log who, noting when a delegate decided. */
+    /** The request was decided: close its assignment and log who, noting when a delegate or a Super Administrator decided. */
     public function settle(string $workflow, int $subjectId, string $outcome, ?User $by, string $note = ''): void
     {
         if ($a = $this->current($workflow, $subjectId)) {
@@ -477,33 +594,34 @@ class ApprovalRouting
     private function close(ApprovalAssignment $a, string $outcome, ?User $by, string $note): void
     {
         $as = [];
-        if ($by && $outcome !== 'withdrawn') {
-            $covers = $a->approver_id && $by->id !== $a->approver_id && $this->canDecide($by, $a);
+        if ($by && in_array($outcome, ['approved', 'rejected'], true)) {
+            $able = $this->members($a)->contains('id', $by->id);
             $as = match (true) {
-                $covers => ['decided as' => 'cover for '.User::find($a->approver_id)?->name],
-                ! $this->canDecide($by, $a) => ['decided as' => 'override, instead of '.$this->label($a)],
+                ! $able => ['decided as' => 'override, instead of '.$this->label($a)],
+                $a->approver_id && $by->id !== $a->approver_id => ['decided as' => 'delegate of '.User::find($a->approver_id)?->name],
                 default => [],
             };
         }
         $a->update(['status' => $outcome, 'decided_by' => $by?->id, 'decided_at' => now(), 'note' => $note !== '' ? Str::limit($note, 990) : null]);
-        $this->log($a->company_id, 'Approval '.$outcome, $a->workflow, Employee::withoutGlobalScopes()->find($a->employee_id),
-            ['by' => $by?->name ?? 'System'] + $as + (count($a->route ?? []) > 1 ? ['step' => $a->step.' of '.count($a->route)] : []) + ($note !== '' ? ['note' => $note] : []));
+        $this->log($a->company_id, 'Approval '.$outcome, (string) $a->process, $a->employee,
+            ['by' => $by?->name ?? 'System'] + $as + (count($a->route ?? []) > 1 ? ['level' => $a->step.' of '.count($a->route)] : []) + ($note !== '' ? ['reason' => $note] : []));
     }
 
     public function label(ApprovalAssignment $a): string
     {
         return match (true) {
             $a->approver_id !== null => User::find($a->approver_id)?->name ?? 'Unknown',
-            $a->pool === 'role' => 'Anyone with the '.(Role::withoutGlobalScopes()->find($a->role_id)?->name ?? 'selected').' role',
             $a->resolved_as === 'nobody' => 'Nobody found',
-            $a->resolved_as === 'automatic' => 'Approved automatically',
-            default => 'HR approvers',
+            $a->resolved_as === 'automatic' => 'No approval needed',
+            $a->pool === 'role' => 'Anyone with the '.(Role::withoutGlobalScopes()->find($a->role_id)?->name ?? 'selected').' role',
+            $a->pool === 'group' => $this->stepLabel($a->level(), $a->used_fallback ? 'fallback_' : ''),
+            default => $this->typeLabel($a->resolved_as),
         };
     }
 
     public function typeLabel(string $type): string
     {
-        return config('approvals.approver_types')[$type] ?? ['reassigned' => 'Reassigned', 'nobody' => 'Nobody found', 'automatic' => 'Automatic'][$type] ?? $type;
+        return config('approvals.approver_types')[$type] ?? ['reassigned' => 'Reassigned', 'nobody' => 'Nobody found', 'automatic' => 'No approval needed', 'super_admin' => 'Super Administrator'][$type] ?? $type;
     }
 
     private function notifyAll(Collection $users, string $title, string $body, string $url, int $assignmentId): void
@@ -519,9 +637,9 @@ class ApprovalRouting
             'data' => ['title' => $title, 'body' => $body, 'action_url' => $url] + $extra]);
     }
 
-    private function log(int $companyId, string $event, string $workflow, ?Employee $employee, array $changes): void
+    private function log(int $companyId, string $event, string $process, ?Employee $employee, array $changes): void
     {
-        $label = config("approvals.workflows.$workflow.label", $workflow).' – '.($employee ? $employee->employee_code.' '.$employee->display_name : '');
+        $label = config("approvals.processes.$process.label", $process).($employee ? ' – '.$employee->employee_code.' '.$employee->display_name : '');
         if (auth()->check() && auth()->user()->company_id === $companyId) {
             AuditLog::record($event, 'Approval', $label, $changes);
 

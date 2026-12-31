@@ -66,6 +66,7 @@
                 @foreach ($errors->get('form') as $message)<p class="error">{{ $message }}</p>@endforeach
                 <div class="flex justify-end gap-2 border-t border-slate-200 pt-4">
                     <button type="button" wire:click="close" class="btn">Cancel</button>
+                    <button type="button" wire:click="saveDraft" class="btn" wire:loading.attr="disabled">Save draft</button>
                     <button type="submit" class="btn-primary" @disabled(! empty($preview['errors'])) wire:loading.attr="disabled" wire:target="submit">Submit application</button>
                 </div>
             </form>

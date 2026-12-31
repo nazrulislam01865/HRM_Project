@@ -5,198 +5,186 @@ namespace App\Livewire;
 use App\Models\ApprovalDelegation;
 use App\Models\AuditLog;
 use App\Models\Employee;
-use App\Models\SlaEvent;
 use App\Models\User;
+use App\Services\ApprovalRouting;
 use App\Services\Leave\Notify;
-use App\Support\ApprovalChain;
-use App\Support\RequiresPermission;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 
-/** Who covers for an approver while they are away. A delegate gets that workflow's permissions for the dates only. */
+/**
+ * Who decides for an approver while they are away. It gives no access: a delegate must already be allowed to approve the
+ * same processes. Everyone arranges their own cover; whoever manages delegation can do it for others.
+ */
 class ApprovalDelegations extends Component
 {
+    #[Url(as: 'from', except: '')]
+    public string $origin = '';
+
     public bool $panel = false;
 
     public ?int $editingId = null;
 
-    public ?int $approverId = null;
+    public string $approverId = '';
 
-    public ?int $delegateId = null;
+    public string $delegateId = '';
 
     public string $startsOn = '';
 
     public string $endsOn = '';
 
-    public string $scope = 'all';
+    /** Empty = every process. */
+    public array $processes = [];
+
+    public string $reason = '';
 
     public bool $syncLeave = false;
 
-    public bool $notify = true;
+    /** @var array<int, Collection<int, Employee>> direct reports per approver */
+    private array $teams = [];
 
     public function mount(): void
     {
-        $this->fillNew();
+        abort_unless($this->managesOthers() || auth()->user()->can('delegations.view') || $this->approves(auth()->user()) !== [], 403);
     }
 
-    /** An empty rule, ready on the right of the page. */
-    private function fillNew(): void
+    private function managesOthers(): bool
     {
-        $this->resetValidation();
-        $this->editingId = null;
-        $this->approverId = null;
-        $this->delegateId = null;
-        $this->startsOn = today()->toDateString();
-        $this->endsOn = today()->addDays(7)->toDateString();
-        $this->scope = 'all';
-        $this->syncLeave = false;
-        $this->notify = true;
+        return auth()->user()->can('delegations.create');
     }
 
-    #[RequiresPermission('delegations.create')]
-    public function newRule(): void
+    /** @return array<int, string> processes this person may approve */
+    private function approves(User $user): array
     {
-        $this->fillNew();
-        $this->panel = true;
+        return array_keys(array_filter(config('approvals.processes'), fn ($p) => $user->may($p['item'].'.approve')));
     }
 
-    #[RequiresPermission('delegations.create', 'delegations.update')]
+    /**
+     * Processes the delegate could not decide: without the permission, or without a scope that reaches the approver's team.
+     *
+     * @param  array<int, string>  $wanted
+     * @return array<int, string>
+     */
+    private function lacking(User $from, User $to, array $wanted): array
+    {
+        $this->teams[$from->id] ??= Employee::whereIn('reporting_manager_id', Employee::where('user_id', $from->id)->select('id'))->get();
+        $may = fn (string $process) => $to->may(config("approvals.processes.$process.item").'.approve')
+            && $this->teams[$from->id]->every(fn (Employee $e) => $e->user_id === $to->id || $to->may(config("approvals.processes.$process.item").'.approve', $e));
+
+        return array_values(array_filter($wanted, fn ($p) => ! $may($p)));
+    }
+
+    private function delegation(int $id): ApprovalDelegation
+    {
+        $d = ApprovalDelegation::with('approver', 'delegate')->findOrFail($id);
+        abort_unless($d->approver_id === auth()->id() || auth()->user()->can('delegations.update'), 403);
+
+        return $d;
+    }
+
     public function open(?int $id = null): void
     {
+        $d = $id ? $this->delegation($id) : null;
         $this->resetValidation();
-        $d = $id ? ApprovalDelegation::findOrFail($id) : null;
-        abort_unless($d ? auth()->user()->can('delegations.update') : auth()->user()->can('delegations.create'), 403);
         $this->editingId = $d?->id;
-        $this->approverId = $d?->approver_id;
-        $this->delegateId = $d?->delegate_id;
+        $this->approverId = (string) ($d->approver_id ?? auth()->id());
+        $this->delegateId = (string) ($d->delegate_id ?? '');
         $this->startsOn = $d?->starts_on->toDateString() ?? today()->toDateString();
         $this->endsOn = $d?->ends_on?->toDateString() ?? today()->addDays(7)->toDateString();
-        $this->scope = $d?->scope ?? 'all';
-        $this->syncLeave = $d?->sync_leave ?? false;
-        $this->notify = $d?->notify ?? true;
+        $this->processes = $d->processes ?? [];
+        $this->reason = (string) ($d->reason ?? '');
+        $this->syncLeave = $d->sync_leave ?? false;
         $this->panel = true;
     }
 
     public function close(): void
     {
         $this->panel = false;
-        $this->fillNew();
     }
 
-    #[RequiresPermission('delegations.create', 'delegations.update')]
-    public function save(): void
+    public function save(ApprovalRouting $routing): void
     {
         $me = auth()->user();
-        $d = $this->editingId ? ApprovalDelegation::findOrFail($this->editingId) : null;
-        abort_unless($d ? $me->can('delegations.update') : $me->can('delegations.create'), 403);
+        $d = $this->editingId ? $this->delegation($this->editingId) : null;
+        abort_unless($this->managesOthers() || (int) $this->approverId === $me->id, 403, 'You can only delegate your own approvals.');
         $user = Rule::exists('users', 'id')->where('company_id', $me->company_id)->where('is_active', true);
         $this->validate([
-            'approverId' => ['required', $user, function ($a, $v, $fail) {
-                if ($v && User::find($v)?->isSuperAdmin()) {
-                    $fail('Super Admin decisions cannot be delegated.');
-                }
-            }],
-            'delegateId' => ['required', $user, 'different:approverId'],
+            'approverId' => ['required', $user], 'delegateId' => ['required', $user, 'different:approverId'],
             // One that follows leave takes its dates from each approved leave.
             'startsOn' => ['exclude_if:syncLeave,true', 'required', 'date'],
-            'endsOn' => ['exclude_if:syncLeave,true', 'required', 'date', 'after_or_equal:startsOn', 'before_or_equal:'.today()->addYear()->toDateString()],
-            'scope' => ['required', Rule::in(['all', ...array_keys(array_filter(config('approvals.workflows'), fn ($w) => $w['delegable']))])],
-        ], ['delegateId.different' => 'The delegate must be a different person.', 'endsOn.before_or_equal' => 'A delegation can last up to one year.'],
-            ['approverId' => 'approver', 'delegateId' => 'delegate', 'startsOn' => 'start date', 'endsOn' => 'end date']);
+            'endsOn' => ['exclude_if:syncLeave,true', 'required', 'date', 'after_or_equal:startsOn', 'after_or_equal:today'],
+            'processes.*' => [Rule::in(array_keys(config('approvals.processes')))],
+            'reason' => ['required', 'string', 'min:5', 'max:500'],
+        ], ['delegateId.different' => 'The delegate must be a different person.'], ['approverId' => 'approver', 'delegateId' => 'delegate', 'startsOn' => 'start date', 'endsOn' => 'end date']);
+        [$from, $to] = [User::findOrFail((int) $this->approverId), User::findOrFail((int) $this->delegateId)];
+        $wanted = $this->processes ?: $this->approves($from);
+        $lacking = $this->lacking($from, $to, $wanted);
+        if (! $wanted || $lacking) {
+            $this->addError('delegateId', $wanted ? $to->name.' may not approve this for the team of '.$from->name.': '.implode(', ', array_map(fn ($p) => config("approvals.processes.$p.label"), $lacking)).'.' : $from->name.' approves nothing that could be delegated.');
 
-        $previous = $d && $d->is_active && $d->notify ? $d->delegate_id : null;
-        $data = ['approver_id' => $this->approverId, 'delegate_id' => $this->delegateId, 'starts_on' => $this->syncLeave ? today() : $this->startsOn, 'ends_on' => $this->syncLeave ? null : $this->endsOn,
-            'scope' => $this->scope, 'sync_leave' => $this->syncLeave, 'notify' => $this->notify, 'is_active' => true];
+            return;
+        }
+        if ($this->overlaps($from->id, $wanted)) {
+            $this->addError('startsOn', 'Another delegation already covers some of these processes in these dates.');
+
+            return;
+        }
+        $data = ['approver_id' => $from->id, 'delegate_id' => $to->id, 'starts_on' => $this->syncLeave ? today() : $this->startsOn, 'ends_on' => $this->syncLeave ? null : $this->endsOn,
+            'processes' => $this->processes ? array_values($this->processes) : null, 'reason' => trim($this->reason), 'sync_leave' => $this->syncLeave, 'is_active' => true];
         $d ? $d->update($data) : $d = ApprovalDelegation::create($data + ['created_by' => $me->id]);
-        $d->load('approver', 'delegate');
-        User::$accessVersion++;
-        AuditLog::record($this->editingId ? 'Delegation updated' : 'Delegation created', 'User', $d->approver->email, [
-            'delegate' => $d->delegate->name, 'dates' => $this->when($d), 'scope' => $this->scopeLabel($d->scope)]);
-        if ($previous && $previous !== $d->delegate_id) {
-            $this->tell($previous, 'Cover no longer needed', "You are no longer covering for {$d->approver->name}.");
+        AuditLog::record($this->editingId ? 'Delegation updated' : 'Delegation created', 'User', $from->email, ['delegate' => $to->name, 'dates' => self::when($d), 'processes' => self::covered($d), 'reason' => $d->reason]);
+        if ($to->id !== $me->id) {
+            Notify::user($to->id, 'You are covering for '.$from->name, self::covered($d).', '.self::when($d).'.', route('approvals'));
         }
-        if ($d->notify) {
-            $title = $previous === $d->delegate_id ? 'Your cover has changed' : 'You are covering for '.$d->approver->name;
-            $this->tell($d->delegate_id, $title, ($previous === $d->delegate_id ? $d->approver->name.': ' : '').$this->scopeLabel($d->scope).', '.$this->when($d).'.');
-        }
-        session()->flash('status', 'Delegation saved.');
+        $routing->reassignPending(because: 'a delegate is available', companyId: $me->company_id);
         $this->panel = false;
-        $this->fillNew();
+        session()->flash('status', 'Delegation saved.');
     }
 
-    #[RequiresPermission('delegations.update')]
-    public function toggle(int $id): void
+    /** Two delegations of one person never cover the same process on the same day. */
+    private function overlaps(int $approverId, array $wanted): bool
     {
-        $d = ApprovalDelegation::with(['approver', 'delegate'])->findOrFail($id);
-        $d->update(['is_active' => ! $d->is_active]);
-        User::$accessVersion++;
-        AuditLog::record($d->is_active ? 'Delegation switched on' : 'Delegation switched off', 'User', $d->approver->email);
-        if ($d->notify) {
-            $d->is_active
-                ? $this->tell($d->delegate_id, 'You are covering for '.$d->approver->name, $this->scopeLabel($d->scope).', '.$this->when($d).'.')
-                : $this->tell($d->delegate_id, 'Cover no longer needed', "You are no longer covering for {$d->approver->name}.");
-        }
-        session()->flash('status', $d->is_active ? 'Delegation switched on.' : 'Delegation switched off.');
+        return ApprovalDelegation::where('approver_id', $approverId)->where('is_active', true)->when($this->editingId, fn ($q) => $q->whereKeyNot($this->editingId))->get()
+            ->contains(fn ($d) => ($d->processes === null || array_intersect($d->processes, $wanted))
+                && ($d->sync_leave || $this->syncLeave ? $d->sync_leave === $this->syncLeave : $d->starts_on->toDateString() <= $this->endsOn && $d->ends_on->toDateString() >= $this->startsOn));
     }
 
-    private function tell(int $userId, string $title, string $body): void
+    public function revoke(int $id): void
     {
-        if ($userId !== auth()->id()) {
-            Notify::user($userId, $title, $body, route('approvals'));
+        $d = $this->delegation($id);
+        $d->update(['is_active' => false]);
+        AuditLog::record('Delegation revoked', 'User', $d->approver->email, ['delegate' => $d->delegate->name]);
+        if ($d->delegate_id !== auth()->id()) {
+            Notify::user($d->delegate_id, 'Cover no longer needed', "You are no longer covering for {$d->approver->name}.", route('approvals'));
         }
+        session()->flash('status', 'Delegation revoked.');
     }
 
-    /** Who it goes to if the delegate is away too: the approver's Department Head, else HR. */
-    private function fallbackTo($users): ?string
-    {
-        if (! $this->approverId) {
-            return null;
-        }
-        $approver = $users->firstWhere('id', $this->approverId);
-        $employee = $approver ? Employee::where('user_id', $approver->id)->first() : null;
-        $chain = $employee ? collect(ApprovalChain::for($employee, 'profile_changes')) : collect();
-        $next = $chain->first(fn ($s) => in_array($s['role'], ['hod', 'backup_hod', 'hr'], true) && $s['user'] && $s['user']->id !== $this->delegateId);
-
-        return $next ? $next['user']->name.' ('.$next['label'].')' : null;
-    }
-
-    private function when(ApprovalDelegation $d): string
+    public static function when(ApprovalDelegation $d): string
     {
         return $d->sync_leave ? 'whenever they are on approved leave' : $d->starts_on->format('d M Y').' to '.$d->ends_on->format('d M Y');
     }
 
-    public function scopeLabel(string $scope): string
+    public static function covered(ApprovalDelegation $d): string
     {
-        return $scope === 'all' ? 'All approvals' : (config("approvals.workflows.$scope.label") ?? $scope);
+        return $d->processes === null ? 'All processes' : implode(', ', array_map(fn ($p) => config("approvals.processes.$p.label") ?? $p, $d->processes));
     }
 
     public function render()
     {
-        $all = ApprovalDelegation::with(['approver', 'delegate'])->orderByDesc('starts_on')->get();
-        $users = User::where('company_id', auth()->user()->company_id)->where('is_active', true)->orderBy('name')->get();
-        $approvers = $users->filter(fn ($u) => ! $u->isSuperAdmin() && collect(config('approvals.workflows'))->contains(fn ($w) => $w['delegable'] && $w['keys'] && $u->hasPermission($w['keys'][1] ?? $w['keys'][0])))->values();
-        $preview = null;
-        if ($this->panel && $this->approverId && $this->delegateId) {
-            $delegate = $users->firstWhere('id', $this->delegateId);
-            $away = $delegate ? ApprovalChain::isAway($delegate) : false;
-            $preview = $away ? $delegate->name.' is also away with cover set up, so it goes on to the Department Head, then the backup, then HR.'
-                : 'If '.($delegate?->name ?? 'the delegate').' is also away, it goes on to the Department Head, then the backup, then HR.';
-        }
+        $me = auth()->user();
+        $users = $this->panel ? User::where('company_id', $me->company_id)->where('is_active', true)->orderBy('name')->get() : collect();
+        $approver = $users->firstWhere('id', (int) $this->approverId);
+        $mine = $approver ? $this->approves($approver) : [];
+        $wanted = $this->processes ?: $mine;
 
         return view('livewire.approval-delegations', [
-            'people' => Employee::with(['position', 'department'])->whereNotNull('user_id')->get()->keyBy('user_id'),
-            'fallbackTo' => $this->fallbackTo($users),
-            'delegations' => $all,
-            'stats' => [
-                'out' => $all->filter(fn ($d) => $d->state() === 'active')->pluck('approver_id')->unique()->count(),
-                'active' => $all->filter(fn ($d) => $d->state() === 'active')->count(),
-                'scheduled' => $all->filter(fn ($d) => $d->state() === 'scheduled')->count(),
-                'escalated' => SlaEvent::where('type', 'escalated')->where('created_at', '>=', now()->startOfMonth())->count(),
-            ],
-            'users' => $users,
-            'approvers' => $approvers,
-            'workflows' => array_filter(config('approvals.workflows'), fn ($w) => $w['delegable']),
-            'preview' => $preview,
+            'delegations' => ApprovalDelegation::with(['approver', 'delegate'])->when(! $me->can('delegations.view'), fn ($q) => $q->where(fn ($w) => $w->where('approver_id', $me->id)->orWhere('delegate_id', $me->id)))->orderByDesc('starts_on')->latest('id')->get(),
+            'managesOthers' => $this->managesOthers(), 'mayEdit' => $me->can('delegations.update'), 'me' => $me,
+            'approvers' => $this->managesOthers() ? $users->filter(fn ($u) => $this->approves($u) !== []) : $users->where('id', $me->id),
+            // Only people who may approve the same things are offered.
+            'delegates' => $wanted ? $users->filter(fn ($u) => $u->id !== $approver->id && ! $this->lacking($approver, $u, $wanted)) : collect(), 'choices' => $mine,
         ]);
     }
 }

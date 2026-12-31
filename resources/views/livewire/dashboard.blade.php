@@ -11,7 +11,7 @@
         <div class="min-w-52 flex-1">
             <p class="text-lg font-semibold">{{ auth()->user()->name }}</p>
             <p class="text-sm text-slate-600">
-                <span class="badge bg-blue-100 text-blue-700">{{ auth()->user()->role?->name ?? 'No role' }}</span>
+                <span class="badge bg-blue-100 text-blue-700">{{ auth()->user()->activeRoles()->pluck('name')->implode(', ') ?: 'No role' }}</span>
                 @if ($me) {{ $me->position?->name }} · {{ $me->department?->name }} @endif
             </p>
             @if ($me)

@@ -45,7 +45,7 @@ class ImportPunches extends Component
         $this->reset('file', 'link');
     }
 
-    #[RequiresPermission('attendance_setup.update')]
+    #[RequiresPermission('attendance_devices.update')]
     public function linkIds(): void
     {
         $import = AttendanceImport::where('status', 'preview')->findOrFail($this->importId);

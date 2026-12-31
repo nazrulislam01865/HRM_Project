@@ -11,7 +11,7 @@ use Illuminate\Validation\Rule;
 /** LA-16: which employee a number in a terminal stands for. */
 class TerminalIds extends SetupPage
 {
-    protected string $branch = 'attendance_setup';
+    protected string $branch = 'attendance_devices';
 
     protected function model(): string
     {

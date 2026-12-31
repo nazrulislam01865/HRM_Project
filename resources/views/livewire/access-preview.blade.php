@@ -1,64 +1,22 @@
 <div>
-    <x-page-header title="Access preview" subtitle="Check what someone can open, whose data they reach and which fields they see. Nothing is changed." :crumbs="['Settings', 'Access preview']" />
-
-    <div class="card mb-5 grid gap-4 p-5 sm:grid-cols-2">
-        <div><label class="label" for="ap-u">See the system as</label>
-            <select id="ap-u" wire:model.live="userId" class="input"><option value="">Choose a person…</option>@foreach ($users as $u)<option value="{{ $u->id }}">{{ $u->name }} ({{ $u->email }})</option>@endforeach</select></div>
-        <div><label class="label" for="ap-e">Opening the profile of</label>
-            <select id="ap-e" wire:model.live="employeeId" class="input" @disabled(! $user)><option value="">Choose an employee…</option>@foreach ($people as $p)<option value="{{ $p->id }}">{{ $p->display_name }} ({{ $p->employee_code }})</option>@endforeach</select></div>
-    </div>
-
-    @if (! $user)
-        <div class="card py-10 text-center text-sm text-slate-500">Choose a person to see their access.</div>
+    <x-page-header title="Preview access" subtitle="See what a person can do, whose records they reach and which fields they see. Nothing is changed." :crumbs="['Access and approval', 'Preview access']">
+        @can('users.view')<a href="{{ route('users', array_filter(['user' => $user?->id])) }}" wire:navigate class="btn">Employee Access</a>@endcan
+    </x-page-header>
+    <div class="card mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">@include('livewire.partials.access-pickers')
+        <div><label class="label" for="pm">Module</label><select id="pm" wire:model.live="module" class="input"><option value="">All modules</option>@foreach ($modules as $m)<option>{{ $m }}</option>@endforeach</select></div>
+        <div><label class="label" for="ps">Search</label><input id="ps" type="search" wire:model.live.debounce.300ms="search" class="input" placeholder="Feature or action"></div></div>
+    @if (! $report)
+        <div class="card py-10 text-center text-sm text-slate-500">Choose a user to see their access.</div>
     @else
-        <div class="grid grid-cols-1 gap-5 lg:grid-cols-3">
-            <div class="space-y-5 lg:col-span-2">
-                @foreach ($modules as $module)
-                    <section class="card overflow-x-auto p-0" wire:key="apm-{{ $loop->index }}">
-                        <h2 class="px-5 py-3 font-semibold text-slate-900">{{ $module['label'] }}</h2>
-                        <table class="stack-table w-full text-sm">
-                            <thead class="bg-slate-50"><tr><th class="th">Screen</th><th class="th">Can do</th><th class="th">Whose data</th></tr></thead>
-                            <tbody class="divide-y divide-slate-100">
-                                @foreach ($module['rows'] as $row)
-                                    <tr><td class="td stack-title font-medium text-slate-900">{{ $row['label'] }}</td><td class="td" data-label="Can do">{{ implode(', ', $row['actions']) }}</td>
-                                        <td class="td" data-label="Whose data">@if ($row['scope']){{ $row['scope'] }}<span class="block text-xs text-slate-500">{{ $row['reach'] }} employees</span>@else — @endif</td></tr>
-                                @endforeach
-                            </tbody>
-                        </table>
-                    </section>
-                @endforeach
+        <p class="mb-3 text-sm text-slate-700"><span>Roles</span>: @forelse ($roles as $name)<span class="badge bg-slate-100 text-slate-800">{{ $name }}</span> @empty<span>No active role</span>@endforelse</p>
+        @unless ($user->is_active)<p class="mb-3 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">This login is switched off, so none of this can be used now.</p>@endunless
+        <div class="grid grid-cols-1 items-start gap-5 xl:grid-cols-3">
+            <section class="card xl:col-span-2"><h2 class="mb-3 font-semibold text-slate-900">Operations</h2>@include('livewire.partials.access-actions')</section>
+            <div class="space-y-5">
+                <section class="card"><h2 class="mb-3 font-semibold text-slate-900">Field access</h2>@include('livewire.partials.access-fields', ['rows' => $report->fields()])</section>
+                <section class="card"><h2 class="mb-3 font-semibold text-slate-900">Security validation</h2>
+                    <ul class="divide-y divide-slate-100 text-sm">@foreach ($report->checks() as $c)<li class="flex items-center justify-between gap-3 py-2"><span><span>{{ $c['item'] }}</span> · <span>{{ $c['action'] }}</span></span><span class="badge {{ $c['allowed'] ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700' }}">{{ $c['allowed'] ? 'Allowed' : 'Restricted' }}</span></li>@endforeach</ul></section>
             </div>
-            <aside class="space-y-5 text-sm">
-                <section class="card p-5">
-                    <h2 class="mb-2 font-semibold text-slate-900">Roles</h2>
-                    @forelse ($roles as $role)<span class="badge bg-slate-100 text-slate-800">{{ $role->name }}</span> @empty<p class="text-slate-500">No active role.</p>@endforelse
-                    @unless ($user->is_active)<p class="mt-2 text-red-700">This login is switched off, so none of this can be used now.</p>@endunless
-                </section>
-                @if ($employee)
-                    <section class="card p-5">
-                        <h2 class="mb-2 font-semibold text-slate-900">Profile of {{ $employee->display_name }}</h2>
-                        @if (! $opens)
-                            <p class="text-slate-700">Cannot open this profile.</p>
-                        @else
-                            <ul class="space-y-1.5">
-                                <li class="flex justify-between gap-3"><span>Basic information</span><span class="font-medium text-green-800">Shown</span></li>
-                                @foreach ($fields as $f)
-                                    <li class="flex justify-between gap-3"><span>{{ $f['label'] }}</span><span @class(['font-medium', 'text-green-800' => $f['sees'], 'text-slate-500' => ! $f['sees']])>{{ $f['sees'] ? 'Shown' : 'Hidden' }}</span></li>
-                                @endforeach
-                            </ul>
-                        @endif
-                    </section>
-                @endif
-                @if ($approvers->isNotEmpty())
-                    <section class="card p-5">
-                        <h2 class="mb-2 font-semibold text-slate-900">Who approves their requests</h2>
-                        @foreach ($approvers as $a)
-                            <p class="font-medium text-slate-800">{{ $a['label'] }}</p>
-                            <ol class="mb-3 list-decimal pl-5 text-slate-600">@foreach ($a['steps'] as $s)<li>{{ $s['who'] }}</li>@endforeach</ol>
-                        @endforeach
-                    </section>
-                @endif
-            </aside>
         </div>
     @endif
 </div>

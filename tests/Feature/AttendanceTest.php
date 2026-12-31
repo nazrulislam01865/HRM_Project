@@ -17,7 +17,6 @@ use App\Services\Attendance\Corrections;
 use App\Services\Attendance\DayBuilder;
 use App\Services\Attendance\Punches;
 use App\Services\Attendance\WfhRequests;
-use App\Services\Leave\LeaveRequests;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -87,7 +86,7 @@ test('closing marks absence, missing check-out, holidays, weekends and leave', f
     Holiday::withoutGlobalScopes()->create(['company_id' => $c['company']->id, 'name' => 'Day', 'date' => '2026-02-05', 'is_published' => true]);
     test()->actingAs($c['staffUser']);
     $leave = ask($c, '2026-02-06');
-    app(LeaveRequests::class)->decide($leave->id, true, 'Fine', $c['super'], true);
+    grantLeave($leave);
     punchDay($c['staff'], '2026-02-03', ['in' => '09:00']);
     closeDays('2026-02-08 20:00');
 
@@ -98,7 +97,7 @@ test('closing marks absence, missing check-out, holidays, weekends and leave', f
     $late = ask($c, '2026-02-09');
     closeDays('2026-02-10 09:00');
     expect(dayStatus($c['staff'], '2026-02-09'))->toBe('absent');
-    app(LeaveRequests::class)->decide($late->id, true, 'Fine', $c['super'], true);
+    grantLeave($late);
     expect(dayStatus($c['staff'], '2026-02-09'))->toBe('on_leave');
 });
 
@@ -131,7 +130,8 @@ test('a correction goes to the line manager, and approval counts the day again w
     test()->actingAs($c['managerUser']);
     test()->get(route('attendance.corrections'))->assertOk()->assertSee('09:30 to no check-out')->assertSee('09:00 to 18:00');
     Livewire::test(Attendance\CorrectionQueue::class)->call('decide', $correction->id, false)->assertHasErrors("note.{$correction->id}");
-    Livewire::test(MyApprovals::class)->assertSee('Missing check-out')->call('approve', $assignment->id);
+    Livewire::test(MyApprovals::class)->assertSee('Missing check-out')->set('comment.a'.$assignment->id, 'Fine')->call('approve', $assignment->id);
+    app(Corrections::class)->decide($correction->id, true, 'Fine', $c['hr']);
 
     $day = AttendanceDay::whereDate('work_date', '2026-02-03')->where('employee_id', $c['staff']->id)->sole();
     expect($day->status)->toBe('regularized')->and($day->net_minutes)->toBe(480)
@@ -154,7 +154,7 @@ test('home is only offered on days approved for it', function () {
     expect(fn () => app(Punches::class)->punch($c['staff'], 'in', 'remote'))->toThrow(ValidationException::class);
 
     test()->actingAs($c['managerUser']);
-    Livewire::test(Attendance\WfhQueue::class)->call('decide', $request->id, true);
+    Livewire::test(Attendance\WfhQueue::class)->call('decide', $request->id, true)->assertHasErrors("note.{$request->id}")->set("note.{$request->id}", 'Fine')->call('decide', $request->id, true);
     test()->actingAs($c['staffUser']);
     Livewire::test(Attendance\Today::class)->assertSet('mode', 'remote')->call('punch', 'in')->assertHasNoErrors();
     expect($request->fresh()->status)->toBe('approved')->and(AttendanceDay::sole()->mode)->toBe('remote');

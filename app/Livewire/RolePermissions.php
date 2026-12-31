@@ -2,291 +2,261 @@
 
 namespace App\Livewire;
 
-use App\Models\AuditLog;
-use App\Models\Department;
+use App\Livewire\Concerns\PicksScope;
 use App\Models\Employee;
 use App\Models\Role;
-use App\Models\RoleChange;
+use App\Models\RoleVersion;
 use App\Models\User;
-use App\Services\AccessApprovals;
+use App\Models\UserRole;
+use App\Services\AccessControl;
 use App\Support\Access;
+use App\Support\AccessReport;
 use App\Support\RequiresPermission;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 
-/**
- * Configure role permissions: module → screen rows with Create / Read / Update / Delete, the data access scope,
- * special actions (export, approve, invite, sensitive data), and whether each row matches the role's default.
- * Only a Super Admin saves; the change waits for a second Super Admin unless they are the only one.
- */
+/** One role: its actions with a data scope each, the employee information it sees, who has it, and its versions. */
 class RolePermissions extends Component
 {
+    use PicksScope;
+
     public Role $role;
 
-    /** @var array<int, string> */
-    public array $permissions = [];
+    #[Url(except: 'permissions')]
+    public string $tab = 'permissions';
 
-    /** @var array<string, string> */
-    public array $scopes = [];
+    public string $module = '';
 
-    /** What the "Custom selection" scope covers. @var array{departments: array, offices: array, employees: array} */
-    public array $custom = ['departments' => [], 'offices' => [], 'employees' => []];
+    public string $search = '';
+
+    /** @var array<string, array{scope: string, custom?: array}> action => scope; the draft until it is saved */
+    public array $grants = [];
+
+    /** @var array<string, array{view: bool, edit: bool, self: bool}> */
+    public array $fields = [];
 
     public string $name = '';
 
     public string $description = '';
 
-    public int $rank = 30;
-
     public bool $isActive = true;
 
-    public bool $protectDelete = false;
+    /** The open drawer: guide, scopes (of $item), preview or version. */
+    public string $drawer = '';
 
-    public string $reason = '';
+    public string $item = '';
 
-    public string $copyFrom = '';
+    public array $custom = ['departments' => [], 'offices' => [], 'employees' => []];
 
-    public string $bulkScope = '';
+    public string $customScope = '';
 
-    public string $filter = '';
+    public ?int $versionId = null;
+
+    public ?int $asUser = null;
+
+    public ?int $target = null;
+
+    public string $previewModule = '';
+
+    public string $previewSearch = '';
+
+    public const TABS = ['permissions' => 'Permissions', 'fields' => 'Employee Information Access', 'users' => 'Assigned users', 'settings' => 'Role settings', 'versions' => 'Version history'];
 
     public function mount(Role $role): void
     {
         $this->role = $role;
-        $this->fill_();
+        $this->module = array_key_first(config('access_catalog'));
+        $this->load();
     }
 
-    private function fill_(): void
+    private function load(): void
     {
-        $role = $this->role->fresh() ?? $this->role;
-        $this->role = $role;
-        $this->permissions = $role->grants();
-        $this->scopes = $this->withDefaultScopes($role->scopes ?? []);
-        $this->custom = $this->customOf($role->custom_scope);
-        $this->name = $role->name;
-        $this->description = (string) $role->description;
-        $this->rank = $role->rank;
-        $this->isActive = $role->is_active;
-        $this->protectDelete = $role->protect_delete;
-        $this->reason = '';
+        ['grants' => $this->grants, 'fields' => $this->fields] = $this->role->configuration();
+        [$this->name, $this->description, $this->isActive] = [$this->role->name, (string) $this->role->description, $this->role->is_active];
     }
 
-    /** @return array{departments: array, offices: array, employees: array} */
-    private function customOf(?array $custom): array
-    {
-        $ids = fn (string $kind) => collect($custom[$kind] ?? [])->filter()->map(fn ($id) => (int) $id)->sort()->values()->all();
-
-        return ['departments' => $ids('departments'), 'offices' => collect($custom['offices'] ?? [])->filter()->sort()->values()->all(), 'employees' => $ids('employees')];
-    }
-
-    /** May the signed-in user change this role now? */
     public function canEdit(): bool
     {
-        return auth()->user()->isSuperAdmin() && ! $this->role->is_system && ! $this->pending();
+        return auth()->user()->isSuperAdmin() && ! $this->role->is_system;
     }
 
-    public function pending(): ?RoleChange
+    private function ensureEditable(): void
     {
-        return RoleChange::with('requester')->where('role_id', $this->role->id)->where('status', 'pending')->latest()->first();
+        abort_unless($this->canEdit(), 403);
     }
 
-    public function updatedPermissions(): void
-    {
-        $this->permissions = Access::normalize($this->permissions);
-    }
-
-    /** Untick View and every other action of that screen goes too. */
+    /** Tick or untick one action. A new one starts at the scope of its row, else at "Self only". */
     public function toggle(string $key): void
     {
-        abort_unless($this->canEdit(), 403);
-        [$branch, $action] = explode('.', $key, 2);
-        if (in_array($key, $this->permissions, true)) {
-            $this->permissions = array_values(array_filter($this->permissions, fn ($k) => $action === 'view' ? ! str_starts_with($k, $branch.'.') : $k !== $key));
-        } else {
-            $this->permissions = Access::normalize([...$this->permissions, $key]);
+        $this->ensureEditable();
+        abort_unless(isset(Access::catalog()[$key]), 404);
+        if (isset($this->grants[$key])) {
+            unset($this->grants[$key]);
+
+            return;
+        }
+        $row = $this->rowGrants(Access::catalog()[$key]['item']);
+        $same = count(array_unique(array_map('json_encode', $row))) === 1;
+        $this->grants[$key] = $same ? reset($row) : ['scope' => 'own', 'custom' => []];
+    }
+
+    /** @return array<string, array> the ticked actions of an item */
+    private function rowGrants(string $item): array
+    {
+        return array_filter($this->grants, fn ($g, $k) => (Access::catalog()[$k]['item'] ?? null) === $item, ARRAY_FILTER_USE_BOTH);
+    }
+
+    /** One scope for every ticked action of the row. A scope that needs a list opens the drawer first. */
+    public function applyScope(string $item, string $scope): void
+    {
+        $this->ensureEditable();
+        abort_unless(isset(config('access.scopes')[$scope]), 422);
+        if (in_array($scope, Access::PICKED, true)) {
+            $this->openScopes($item, $scope);
+
+            return;
+        }
+        foreach (array_keys($this->rowGrants($item)) as $key) {
+            $this->grants[$key] = ['scope' => $scope, 'custom' => []];
         }
     }
 
-    /** Copy permissions from another role (not saved until Save). */
-    public function updatedCopyFrom($value): void
+    public function openScopes(string $item, string $scope = ''): void
     {
-        abort_unless($this->canEdit(), 403);
-        if ($from = Role::find((int) $value)) {
-            $this->permissions = $from->grants();
-            $this->scopes = $this->withDefaultScopes($from->scopes ?? []);
-            session()->flash('notice', 'Copied from '.$from->name.'. Review and save to keep it.');
-        }
-        $this->copyFrom = '';
-    }
-
-    /** Set one data scope on every people-data screen. */
-    public function updatedBulkScope($value): void
-    {
-        abort_unless($this->canEdit(), 403);
-        if (isset(config('access.scopes')[$value])) {
-            foreach ($this->scopes as $branch => $_) {
-                $this->scopes[$branch] = $value;
-            }
-            session()->flash('notice', 'Every people-data screen now reaches: '.config('access.scopes')[$value].'. Save to keep it.');
-        }
-        $this->bulkScope = '';
-    }
-
-    public function resetToDefault(): void
-    {
-        abort_unless($this->canEdit(), 403);
-        $d = $this->role->defaults();
-        $this->permissions = Access::normalize($d['permissions']);
-        $this->scopes = $this->withDefaultScopes($d['scopes']);
-        session()->flash('notice', $d['from'] ? 'Back to '.$d['from'].'. Save to keep it.' : 'Cleared: this role has no default. Save to keep it.');
-    }
-
-    public function discard(): void
-    {
-        $this->fill_();
+        $this->item = $item;
+        $this->customScope = $scope;
+        $held = collect($this->rowGrants($item))->first(fn ($g) => $g['scope'] === $scope);
+        $this->custom = ($held['custom'] ?? []) + ['departments' => [], 'offices' => [], 'employees' => []];
         $this->resetValidation();
+        $this->drawer = 'scopes';
+    }
+
+    /** Give the chosen list to the row, or to one action of it. */
+    public function applyPicked(?string $only = null): void
+    {
+        $this->ensureEditable();
+        if ($this->isIncomplete($this->customScope, $this->custom)) {
+            $this->addError('custom', 'Choose at least one entry.');
+
+            return;
+        }
+        $rows = array_keys($this->rowGrants($this->item));
+        foreach ($only ? array_intersect($rows, [$only]) : $rows as $key) {
+            $this->grants[$key] = ['scope' => $this->customScope, 'custom' => $this->cleanCustom($this->customScope, $this->custom)];
+        }
+        $this->customScope = '';
+    }
+
+    public function applyActionScope(string $key, string $scope): void
+    {
+        $this->ensureEditable();
+        abort_unless(isset($this->grants[$key], config('access.scopes')[$scope]), 422);
+        if (in_array($scope, Access::PICKED, true)) {
+            $list = $this->cleanCustom($scope, $this->custom);
+            if (! $list) {
+                $this->customScope = $scope;
+                $this->addError('custom', 'Choose at least one entry, then select this scope again.');
+
+                return;
+            }
+            $this->grants[$key] = ['scope' => $scope, 'custom' => $list];
+
+            return;
+        }
+        $this->grants[$key] = ['scope' => $scope, 'custom' => []];
+    }
+
+    /** $what: view, edit or self (only their own record). Editing needs viewing. */
+    public function toggleField(string $field, string $what): void
+    {
+        $this->ensureEditable();
+        $def = config("access.fields.$field");
+        abort_if(! $def || ! in_array($what, ['view', 'edit', 'self'], true) || ($what === 'edit' && ($def['read_only'] ?? false)), 422);
+        $now = ($this->fields[$field] ?? []) + ['view' => false, 'edit' => false, 'self' => false];
+        $now[$what] = ! $now[$what];
+        if ($what === 'edit' && $now['edit']) {
+            $now['view'] = true;
+        }
+        if ($what === 'view' && ! $now['view']) {
+            $now['edit'] = false;
+        }
+        $this->fields[$field] = $now;
+    }
+
+    public function openDrawer(string $drawer, ?int $id = null): void
+    {
+        abort_unless(in_array($drawer, ['guide', 'preview', 'version'], true), 404);
+        $this->versionId = $id;
+        $this->drawer = $drawer;
+    }
+
+    public function closeDrawer(): void
+    {
+        $this->drawer = '';
+        $this->customScope = '';
     }
 
     #[RequiresPermission('roles.update')]
-    public function save(AccessApprovals $approvals): void
+    public function save(AccessControl $access): void
     {
-        $me = auth()->user();
-        abort_unless($this->canEdit(), 403);
-        $builtIn = $this->role->isBuiltIn();
-        $this->validate([
-            'name' => $builtIn ? [] : ['required', 'string', 'max:80', Rule::unique('roles', 'name')->where('company_id', $me->company_id)->ignore($this->role->id)],
-            'description' => ['nullable', 'string', 'max:500'],
-            'rank' => $builtIn ? [] : [Rule::in([20, 30, 50, 90])],
-            'permissions.*' => [Rule::in(Access::keys())],
-            'scopes.*' => [Rule::in(array_keys(config('access.scopes')))],
-            'reason' => ['nullable', 'string', 'max:500'],
-        ], [], ['permissions.*' => 'permission', 'scopes.*' => 'data scope']);
-
-        $custom = $this->customOf($this->custom);
-        $usesCustom = in_array('custom', collect($this->scopes)->filter(fn ($v, $b) => in_array("$b.view", $this->permissions, true))->all(), true);
-        if ($usesCustom && ! array_filter($custom)) {
-            $this->addError('custom', 'Choose at least one department, office or person for the custom selection.');
-
-            return;
+        $this->ensureEditable();
+        $rename = ! $this->role->isBuiltIn();
+        try {
+            $this->validate([
+                'name' => ['required', 'string', 'max:60', Rule::unique('roles', 'name')->where('company_id', $this->role->company_id)->ignore($this->role->id)],
+                'description' => ['nullable', 'string', 'max:255'],
+            ], [], ['name' => 'role name']);
+        } catch (ValidationException $e) {
+            $this->tab = 'settings';
+            throw $e;
         }
-        $companyId = $me->company_id;
-        if (Department::where('company_id', $companyId)->whereIn('id', $custom['departments'])->count() !== count($custom['departments'])
-            || Employee::where('company_id', $companyId)->whereIn('id', $custom['employees'])->count() !== count($custom['employees'])) {
-            $this->addError('custom', 'Part of this selection no longer exists. Choose it again.');
-
-            return;
-        }
-
-        if (! $this->isDirty()) {
-            session()->flash('notice', 'Nothing changed.');
-
-            return;
-        }
-        if (! $this->isActive && User::where('role_id', $this->role->id)->exists()) {
-            $this->addError('isActive', 'People have this as their main role. Move them to another role before switching it off.');
-
-            return;
-        }
-
-        $permissions = Access::normalize($this->permissions);
-        $after = [
-            'permissions' => $permissions,
-            'scopes' => collect($this->scopes)->filter(fn ($v, $b) => Access::isScoped($b) && in_array("$b.view", $permissions, true))->all(),
-            'custom_scope' => $usesCustom ? $custom : null,
-            'description' => trim($this->description) ?: null,
-        ];
-        if (! $builtIn) {
-            $after += ['name' => trim($this->name), 'rank' => (int) $this->rank, 'is_active' => $this->isActive, 'protect_delete' => $this->protectDelete];
-        }
-
-        $change = $approvals->changeRole($this->role, $me, $after, $this->reason);
-        $this->fill_();
-        session()->flash('status', $change->status === 'applied'
-            ? 'Saved. You are the only Super Admin, so the change applied at once and is flagged in the audit log for review.'
-            : 'Sent for approval. Another Super Admin must approve it before it applies.');
+        $data = ['name' => $rename ? trim($this->name) : $this->role->name, 'description' => trim($this->description) ?: null, 'is_active' => $this->isActive, 'grants' => $this->grants, 'fields' => $this->fields];
+        $this->role = $access->saveRole($this->role, $data, auth()->user());
+        $this->load();
+        session()->flash('status', 'Role saved as version '.$this->role->version.'. It applies at once to everyone who has it.');
     }
 
-    public function withdraw(AccessApprovals $approvals): void
+    /** @return array<string, array<string, array{label: string, actions: array<string, string>}>> group => item => its actions */
+    private function table(): array
     {
-        if ($change = $this->pending()) {
-            $approvals->withdrawChange($change, auth()->user());
-            $this->fill_();
-            session()->flash('status', 'Change withdrawn.');
-        }
-    }
-
-    /** @return array<string, string> every people-data branch with a reach (default: all employees) */
-    private function withDefaultScopes(array $scopes): array
-    {
-        foreach (Access::branches() as $key => $branch) {
-            if ($branch['scoped'] ?? false) {
-                $scopes[$key] ??= 'all';
+        $find = mb_strtolower(trim($this->search));
+        $out = [];
+        foreach (Access::catalog() as $key => $c) {
+            // A search looks through every module.
+            if ($find === '' ? $c['module'] === $this->module : str_contains(mb_strtolower($c['label']), $find)) {
+                $out[$c['group']][$c['item']]['label'] = $c['label'];
+                $out[$c['group']][$c['item']]['actions'][$c['action']] = $key;
             }
         }
 
-        return array_intersect_key($scopes, array_filter(Access::branches(), fn ($b) => $b['scoped'] ?? false));
-    }
-
-    /** Base role / Inherited / Modified (local) / Locked for one screen. */
-    public function rowStatus(string $branch, array $defaults): string
-    {
-        if ($this->role->is_system) {
-            return 'locked';
-        }
-        $mine = array_values(array_filter($this->permissions, fn ($k) => str_starts_with($k, $branch.'.')));
-        $theirs = array_values(array_filter($defaults['permissions'], fn ($k) => str_starts_with($k, $branch.'.')));
-        sort($mine);
-        sort($theirs);
-        $scopeSame = ! Access::isScoped($branch) || ! $mine || ($this->scopes[$branch] ?? 'all') === ($defaults['scopes'][$branch] ?? 'all');
-
-        return match (true) {
-            $mine !== $theirs || ! $scopeSame => 'modified',
-            $this->role->isBuiltIn() => 'base',
-            $defaults['from'] !== null => 'inherited',
-            default => 'base',
-        };
+        return $out;
     }
 
     public function render()
     {
-        $defaults = $this->role->defaults();
-        $defaults['permissions'] = Access::normalize($defaults['permissions']);
-        $lastChange = AuditLog::where('record_type', 'Role')->where('record_label', $this->role->name)->latest('created_at')->latest('id')->first();
-        $modules = collect(Access::modules())->map(function ($m) {
-            $m['branches'] = collect($m['branches'])->filter(fn ($b) => $this->filter === '' || str_contains(strtolower($b['label'].' '.$m['label']), strtolower($this->filter)))->all();
-
-            return $m;
-        })->filter(fn ($m) => $m['branches'])->all();
+        $company = auth()->user()->company_id;
+        $before = $this->role->configuration();
+        $catalog = Access::catalog();
+        $as = $this->asUser ? User::where('company_id', $company)->find($this->asUser) : null;
+        $target = $this->target ? Employee::find($this->target) : null;
+        $wantsReport = $this->drawer === 'preview' || $this->tab === 'fields';
+        $report = $wantsReport && $as ? AccessReport::draft($as, $target, $this->role, $this->role->is_system ? $before['grants'] : $this->grants, $this->fields) : null;
+        $extra = UserRole::inEffect()->where('role_id', $this->role->id)->with('user')->get();
 
         return view('livewire.role-permissions', [
-            'modules' => $modules,
-            'actionLabels' => config('access.actions'),
-            'scopeLabels' => config('access.scopes'),
-            'departments' => Department::orderBy('name')->get(['id', 'name']),
-            'offices' => Employee::whereNotNull('office_city')->distinct()->orderBy('office_city')->pluck('office_city'),
-            'people' => Employee::orderBy('display_name')->get(['id', 'display_name', 'employee_code']),
-            'crud' => ['create' => 'Create', 'view' => 'Read', 'update' => 'Update', 'delete' => 'Delete'],
-            'defaults' => $defaults,
-            'canEdit' => $this->canEdit(),
-            'pending' => $this->pending(),
-            'otherRoles' => Role::where('id', '!=', $this->role->id)->orderByDesc('rank')->orderBy('name')->get(),
-            'lastChange' => $lastChange,
-            'dirty' => $this->isDirty(),
-            'sole' => app(AccessApprovals::class)->soleSuperAdmin(auth()->user()),
-            'approvers' => app(AccessApprovals::class)->approversFor(auth()->user())->where('is_active', true)->pluck('name'),
+            'editable' => $this->canEdit(), 'table' => $this->tab === 'permissions' ? $this->table() : [], 'catalog' => $catalog, 'scopes' => config('access.scopes'),
+            'counts' => collect($catalog)->groupBy('module', true)->map(fn ($g) => ['held' => count(array_intersect_key($g->all(), $this->grants)), 'all' => $g->count()]),
+            'dirty' => $before['grants'] != $this->grants || $before['fields'] != $this->fields || $this->name !== $this->role->name || $this->description !== (string) $this->role->description || $this->isActive !== $this->role->is_active,
+            'lists' => $this->drawer === 'scopes' ? $this->scopeLists() : [],
+            'people' => $wantsReport ? User::where('company_id', $company)->orderBy('name')->pluck('name', 'id') : [],
+            'employees' => $wantsReport ? Employee::orderBy('display_name')->pluck('display_name', 'id') : [],
+            'report' => $report, 'actions' => $report && $this->drawer === 'preview' ? $report->actions($this->previewModule, trim($this->previewSearch)) : [],
+            'assigned' => User::where('company_id', $company)->where('role_id', $this->role->id)->orderBy('name')->get()->map(fn ($u) => (object) ['user' => $u, 'ends' => null, 'scope' => null])
+                ->concat($extra->map(fn ($a) => (object) ['user' => $a->user, 'ends' => $a->ends_on, 'scope' => $a->scope === 'all' ? null : $a->scope]))->unique(fn ($r) => $r->user->id)->values(),
+            'versions' => $this->tab === 'versions' ? RoleVersion::with('author')->where('role_id', $this->role->id)->orderByDesc('version')->get() : collect(),
+            'shownVersion' => $this->versionId ? RoleVersion::where('role_id', $this->role->id)->find($this->versionId) : null,
         ]);
-    }
-
-    private function isDirty(): bool
-    {
-        $now = $this->permissions;
-        $was = $this->role->grants();
-        sort($now);
-        sort($was);
-
-        return $now !== $was || $this->scopes != $this->withDefaultScopes($this->role->scopes ?? [])
-            || $this->customOf($this->custom) !== $this->customOf($this->role->custom_scope)
-            || $this->name !== $this->role->name || $this->description !== (string) $this->role->description
-            || (int) $this->rank !== $this->role->rank || $this->isActive !== $this->role->is_active || $this->protectDelete !== $this->role->protect_delete;
     }
 }

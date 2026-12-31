@@ -45,7 +45,7 @@
                 </table>
             </div>
         </details>
-        @can('leave_setup.publish')
+        @can('leave_plans.publish')
             @if ($selected->user_id !== auth()->id())
                 <form wire:submit="override" class="card grid gap-3 p-4 sm:grid-cols-[1fr_2fr_auto] sm:items-end">
                     <div><label class="label" for="plan">Override plan</label><select id="plan" wire:model="planId" class="input"><option value="">Choose…</option>@foreach ($plans as $p)<option value="{{ $p->id }}">{{ $p->name }}</option>@endforeach</select>@error('planId')<p class="error">{{ $message }}</p>@enderror</div>

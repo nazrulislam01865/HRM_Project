@@ -12,13 +12,15 @@ class ApprovalAssignment extends Model
     use BelongsToCompany;
 
     protected $fillable = ['company_id', 'workflow', 'subject_id', 'employee_id', 'approver_id', 'pool', 'role_id', 'resolved_as',
-        'used_fallback', 'status', 'decided_by', 'decided_at', 'history', 'step', 'route', 'note', 'info_question', 'info_reply', 'info_asked_at'];
+        'used_fallback', 'status', 'decided_by', 'decided_at', 'history', 'step', 'route', 'note', 'info_question', 'info_reply', 'info_asked_at',
+        'process', 'requester_id', 'settings', 'approvals', 'escalated_at', 'reminded_at'];
 
     protected $attributes = ['step' => 1, 'status' => 'pending'];
 
     protected function casts(): array
     {
-        return ['used_fallback' => 'boolean', 'decided_at' => 'datetime', 'history' => 'array', 'step' => 'integer', 'route' => 'array', 'info_asked_at' => 'datetime'];
+        return ['used_fallback' => 'boolean', 'decided_at' => 'datetime', 'history' => 'array', 'step' => 'integer', 'route' => 'array', 'info_asked_at' => 'datetime',
+            'settings' => 'array', 'approvals' => 'array', 'escalated_at' => 'datetime', 'reminded_at' => 'datetime'];
     }
 
     public function employee(): BelongsTo
@@ -29,6 +31,34 @@ class ApprovalAssignment extends Model
     public function decider(): BelongsTo
     {
         return $this->belongsTo(User::class, 'decided_by')->withoutGlobalScopes();
+    }
+
+    public function requester(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'requester_id')->withoutGlobalScopes();
+    }
+
+    /** The level it waits at. @return array<string, mixed> */
+    public function level(): array
+    {
+        return ApprovalRule::step($this->route[$this->step - 1] ?? []);
+    }
+
+    /** Nobody could be found for its level. */
+    public function isBlocked(): bool
+    {
+        return $this->status === 'pending' && $this->resolved_as === 'nobody';
+    }
+
+    public function processLabel(): string
+    {
+        return config("approvals.processes.{$this->process}.label") ?? (string) $this->process;
+    }
+
+    /** Whom it is about, or who sent it when it is about no single employee. */
+    public function about(): string
+    {
+        return $this->employee?->display_name ?? $this->requester?->name ?? 'Company';
     }
 
     /** The approver asked the employee something and has no answer yet. */

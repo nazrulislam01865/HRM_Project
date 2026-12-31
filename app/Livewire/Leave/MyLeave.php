@@ -10,6 +10,7 @@ use App\Services\Leave\Ledger;
 use App\Services\Leave\PlanResolver;
 use App\Support\ApprovalChain;
 use App\Support\RequiresPermission;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 
@@ -32,6 +33,29 @@ class MyLeave extends Component
 
     public $file = null;
 
+    /** The draft, waiting or rejected request the form was opened from. */
+    #[Url(as: 'from', except: null)]
+    public ?int $sourceId = null;
+
+    public function mount(): void
+    {
+        if (! auth()->user()->can('my_leave.create')) {
+            $this->sourceId = null;
+
+            return;
+        }
+        if ($this->sourceId) {
+            $source = LeaveRequest::where('employee_id', $this->me()?->id)->whereIn('status', ['draft', 'pending', 'rejected'])->find($this->sourceId);
+            $this->sourceId = $source?->id;
+            if ($source) {
+                [$this->typeId, $this->from, $this->to, $this->half, $this->reason] = [$source->leave_type_id, $source->start_date->toDateString(), $source->end_date->toDateString(), $source->half_day, (string) $source->reason];
+                $this->applying = true;
+            }
+        } elseif (request()->boolean('apply')) {
+            $this->applying = true;
+        }
+    }
+
     private function me(): ?Employee
     {
         return Employee::where('user_id', auth()->id())->first();
@@ -40,7 +64,7 @@ class MyLeave extends Component
     #[RequiresPermission('my_leave.create')]
     public function apply(): void
     {
-        $this->reset('typeId', 'from', 'to', 'half', 'reason', 'file');
+        $this->reset('typeId', 'from', 'to', 'half', 'reason', 'file', 'sourceId');
         $this->resetErrorBag();
         $this->applying = true;
     }
@@ -48,6 +72,7 @@ class MyLeave extends Component
     public function close(): void
     {
         $this->applying = false;
+        $this->sourceId = null;
     }
 
     public function updatedFrom(): void
@@ -58,10 +83,17 @@ class MyLeave extends Component
     }
 
     #[RequiresPermission('my_leave.create')]
-    public function submit(LeaveRequests $requests): void
+    public function saveDraft(LeaveRequests $requests): void
     {
-        $me = $this->me();
-        abort_unless($me !== null, 403);
+        $source = $this->sourceId ? $this->own($this->sourceId) : null;
+        $requests->draft($this->me() ?? abort(403), $this->form(), $source?->status === 'draft' ? $source : null);
+        $this->close();
+        session()->flash('status', 'Draft saved. Nothing is sent yet; continue it from My Requests.');
+    }
+
+    /** @return array{type: int, from: string, to: string, half: bool, reason: string, path: ?string, file: ?string} */
+    private function form(): array
+    {
         $this->validate([
             'typeId' => ['required', 'integer'],
             'from' => ['required', 'date_format:Y-m-d'],
@@ -70,11 +102,17 @@ class MyLeave extends Component
             'file' => ['nullable', 'file', 'max:5120', 'mimes:pdf,jpg,jpeg,png'],
         ], [], ['typeId' => 'leave type', 'from' => 'start date', 'to' => 'end date']);
 
-        $requests->submit($me, [
-            'type' => $this->typeId, 'from' => $this->from, 'to' => $this->to, 'half' => $this->half, 'reason' => trim($this->reason),
-            'path' => $this->file?->store('leave-evidence', 'local'), 'file' => $this->file?->getClientOriginalName(),
-        ]);
-        $this->applying = false;
+        return ['type' => $this->typeId, 'from' => $this->from, 'to' => $this->to, 'half' => $this->half, 'reason' => trim($this->reason),
+            'path' => $this->file?->store('leave-evidence', 'local') ?: null, 'file' => $this->file?->getClientOriginalName()];
+    }
+
+    #[RequiresPermission('my_leave.create')]
+    public function submit(LeaveRequests $requests): void
+    {
+        $me = $this->me();
+        abort_unless($me !== null, 403);
+        $requests->submit($me, $this->form(), $this->sourceId ? $this->own($this->sourceId) : null);
+        $this->close();
         session()->flash('status', 'Request sent. The days are held until it is decided.');
     }
 
@@ -109,15 +147,15 @@ class MyLeave extends Component
             foreach ($plan?->rules()->with('type')->get() ?? [] as $rule) {
                 $cards[] = ['rule' => $rule] + app(Ledger::class)->balance($me->id, $rule->leave_type_id, today()->year);
             }
-            $approver = collect(ApprovalChain::for($me, 'leave_requests'))->first()['user'] ?? null;
+            $approver = collect(ApprovalChain::for($me, 'leave'))->first()['user'] ?? null;
             if ($this->applying && $this->typeId && $this->from && $this->to) {
-                $preview = app(LeaveRequests::class)->preview($me, $this->typeId, $this->from, $this->to, $this->half, $this->file !== null);
+                $preview = app(LeaveRequests::class)->preview($me, $this->typeId, $this->from, $this->to, $this->half, $this->file !== null || ($this->sourceId && $this->own($this->sourceId)->attachment_path), $this->sourceId);
             }
         }
 
         return view('livewire.leave.my-leave', [
             'me' => $me, 'plan' => $plan, 'cards' => $cards, 'preview' => $preview, 'approver' => $approver,
-            'requests' => $me ? LeaveRequest::with('type')->where('employee_id', $me->id)->orderByRaw("case when status in ('pending', 'cancel_pending') then 0 else 1 end")->latest('start_date')->get() : collect(),
+            'requests' => $me ? LeaveRequest::with('type')->where('employee_id', $me->id)->where('status', '!=', 'draft')->orderByRaw("case when status in ('pending', 'cancel_pending') then 0 else 1 end")->latest('start_date')->get() : collect(),
         ]);
     }
 }

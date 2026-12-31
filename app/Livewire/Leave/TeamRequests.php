@@ -33,8 +33,8 @@ class TeamRequests extends Component
         $assignment = $service->assignment($request);
         abort_unless($assignment && app(ApprovalRouting::class)->canDecide(auth()->user(), $assignment), 403, 'This request is not assigned to you, or it was already decided.');
         $note = trim($this->note[$id] ?? '');
-        if (! $approve && $note === '') {
-            $this->addError("note.$id", 'Say why, so the employee knows.');
+        if ($note === '') {
+            $this->addError("note.$id", 'Write the reason for your decision first.');
 
             return;
         }
@@ -48,7 +48,7 @@ class TeamRequests extends Component
     {
         $ids = Access::limit(Employee::query(), $user, 'leave_requests')->pluck('id')->diff(Employee::where('user_id', $user->id)->pluck('id'));
 
-        return LeaveRequest::with('type', 'employee.department')
+        return LeaveRequest::with('type', 'employee.department')->where('status', '!=', 'draft')
             ->where(fn ($q) => $q->whereIn('employee_id', $ids)->orWhereIn('id', $mine))
             ->when($this->status === 'pending', fn ($q) => $q->whereIn('status', ['pending', 'cancel_pending']))
             ->when(! in_array($this->status, ['pending', 'all'], true), fn ($q) => $q->where('status', $this->status))

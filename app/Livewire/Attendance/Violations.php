@@ -5,13 +5,16 @@ namespace App\Livewire\Attendance;
 use App\Models\AttendanceViolation;
 use App\Models\Employee;
 use App\Models\LeaveType;
+use App\Models\ProcessRequest;
 use App\Services\Attendance\Penalties;
 use App\Services\Attendance\Periods;
 use App\Services\Leave\Ledger;
+use App\Services\ProcessRequests;
 use App\Support\Access;
 use App\Support\RequiresPermission;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -75,9 +78,20 @@ class Violations extends Component
             'typeId' => $approve && $this->action === 'leave' ? ['required', Rule::exists('leave_types', 'id')->where('company_id', auth()->user()->company_id)] : [],
             'note' => ['required', 'string', 'max:1000'],
         ], ['note.required' => 'Write the reason for your decision.'], ['typeId' => 'leave type']);
-        $penalties->decide($id, $approve, trim($this->note), auth()->user(), ['action' => $this->action, 'days' => (float) $this->days, 'leave_type_id' => (int) $this->typeId ?: null]);
+        abort_if($v->employee->user_id === auth()->id(), 403, 'Nobody decides their own penalty.');
+        $as = ['action' => $this->action, 'days' => (float) $this->days, 'leave_type_id' => (int) $this->typeId ?: null];
+        if ($approve) {
+            // HR's finding goes through its approval before anything is deducted.
+            $penalties->ensurePostable($v, $as);
+            $request = app(ProcessRequests::class)->submit('deduction', $v->reference().' '.AttendanceViolation::RULES[$v->rule].', '.$v->month->format('F Y').': '.AttendanceViolation::ACTIONS[$as['action']].($as['action'] === 'warning' ? '' : ' '.$as['days'].' day(s)'),
+                $v->employee, ['as' => $as, 'dates' => $v->dates, 'note' => trim($this->note)], $v->id);
+        } elseif (app(ProcessRequests::class)->waiting('deduction', $v->id)) {
+            throw ValidationException::withMessages(['note' => 'This is waiting for approval. The approver decides it.']);
+        } else {
+            $penalties->decide($id, false, trim($this->note), auth()->user(), $as);
+        }
         $this->reviewId = null;
-        session()->flash('status', $approve ? 'Posted.' : 'Rejected. Nothing is deducted.');
+        session()->flash('status', ! $approve ? 'Rejected. Nothing is deducted.' : ($request->status === 'approved' ? 'Posted.' : 'Sent for approval. It is posted once it is approved.'));
     }
 
     #[RequiresPermission('attendance_violations.approve')]
@@ -97,7 +111,7 @@ class Violations extends Component
         $reviewed = $this->reviewId ? $this->mine()->find($this->reviewId) : null;
 
         return view('livewire.attendance.violations', [
-            'rows' => $rows, 'reviewed' => $reviewed, 'closed' => app(Periods::class)->isClosed(auth()->user()->company_id, $this->start()),
+            'rows' => $rows, 'asked' => ProcessRequest::where('process', 'deduction')->where('status', 'pending')->pluck('subject_id')->all(), 'reviewed' => $reviewed, 'closed' => app(Periods::class)->isClosed(auth()->user()->company_id, $this->start()),
             'types' => $reviewed ? LeaveType::where('is_active', true)->orderBy('name')->pluck('name', 'id') : collect(),
             'left' => $reviewed && $this->action === 'leave' && $this->typeId ? app(Ledger::class)->balance($reviewed->employee_id, (int) $this->typeId, $reviewed->month->year)['available'] : null,
         ]);

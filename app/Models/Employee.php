@@ -152,21 +152,13 @@ class Employee extends Model
      */
     public function approverLabel(): string
     {
-        $route = app(ApprovalRouting::class)->resolve($this, 'profile_changes');
+        $route = app(ApprovalRouting::class)->resolve($this, 'personal_change', exclude: array_filter([$this->user_id]));
         if (! $route) {
             return 'your administrator';
         }
-        $type = config('approvals.approver_types')[$route['resolved_as']] ?? null;
+        $type = app(ApprovalRouting::class)->typeLabel($route['resolved_as']);
 
-        return match (true) {
-            $route['approver'] !== null && $route['resolved_as'] === 'super_admin' => 'a Super Admin',
-            $route['approver'] !== null => $route['approver']->name.($type ? ' ('.strtolower($type).')' : ''),
-            $route['pool'] === 'role' => 'the '.(Role::withoutGlobalScopes()->find($route['role_id'])?->name ?? 'approving').' role',
-            // The HR pool. Nobody approves their own request, so a Super Admin's profile goes to someone else with approve rights.
-            $this->user?->isSuperAdmin() => 'another administrator',
-            $this->user && $this->user->can('profile_changes.approve') => 'a Super Admin',
-            default => 'HR',
-        };
+        return $route['approver'] ? $route['approver']->name.' ('.strtolower($type).')' : ($route['pool'] === 'hr' ? 'HR' : 'the '.$type);
     }
 
     /** @return array<string, bool> step label => done */

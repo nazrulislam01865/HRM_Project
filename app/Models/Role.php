@@ -7,26 +7,35 @@ use App\Support\Access;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class Role extends Model
 {
     use BelongsToCompany;
 
-    protected $fillable = ['company_id', 'name', 'slug', 'code', 'description', 'parent_id', 'rank', 'is_system', 'protect_delete', 'is_active', 'permissions', 'scopes', 'custom_scope'];
+    protected $fillable = ['company_id', 'name', 'slug', 'code', 'description', 'parent_id', 'rank', 'is_system', 'protect_delete', 'is_active', 'permissions', 'scopes', 'custom_scope', 'grants', 'fields', 'version'];
 
     protected $attributes = ['rank' => 30, 'is_active' => true, 'protect_delete' => false];
 
     protected function casts(): array
     {
-        return ['is_system' => 'boolean', 'protect_delete' => 'boolean', 'is_active' => 'boolean', 'permissions' => 'array', 'scopes' => 'array', 'custom_scope' => 'array', 'rank' => 'integer'];
+        return ['is_system' => 'boolean', 'protect_delete' => 'boolean', 'is_active' => 'boolean', 'permissions' => 'array', 'scopes' => 'array', 'custom_scope' => 'array', 'grants' => 'array', 'fields' => 'array', 'version' => 'integer', 'rank' => 'integer'];
     }
 
     protected static function booted(): void
     {
-        // Old flat keys are translated, unknown keys dropped and "view" added where needed.
+        // The permission keys follow from the actions. A role saved as plain keys has them cleaned instead.
         static::saving(function (self $role) {
-            $role->permissions = $role->is_system ? Access::keys() : Access::normalize($role->permissions ?? []);
+            if (! $role->is_system && $role->grants !== null && $role->isDirty('permissions') && ! $role->isDirty('grants')) {
+                $role->grants = null;
+            }
+            $role->permissions = match (true) {
+                $role->is_system => Access::keys(),
+                $role->grants !== null => array_keys(Access::opened($role->grants, $role->fields ?? [])),
+                default => Access::normalize($role->permissions ?? []),
+            };
+            $role->opened = null;
             $role->code = $role->code ?: static::uniqueCode($role->name, $role->company_id, $role->id);
         });
         static::saved(fn () => User::$accessVersion++);
@@ -44,12 +53,20 @@ class Role extends Model
                 ['company_id' => $companyId, 'slug' => $slug],
                 ['name' => $def['name'].($taken ? ' (built-in)' : ''), 'code' => static::uniqueCode($def['code'] ?? $def['name'], $companyId), 'description' => $def['description'] ?? null, 'rank' => $def['rank'],
                     'is_system' => $slug === 'super-admin', 'protect_delete' => true,
-                    'permissions' => $def['permissions'] ?? [], 'scopes' => $def['scopes'] ?? null],
+                    ...($slug === 'super-admin' ? [] : self::shipped($slug))],
             );
             $super ??= $slug === 'super-admin' ? $role : null;
         }
 
         return $super;
+    }
+
+    /** The setup of a built-in role; as plain keys while an older migration runs, before the columns of the actions exist. */
+    private static function shipped(string $slug): array
+    {
+        $setup = Access::defaultGrants($slug);
+
+        return Schema::hasColumn('roles', 'grants') ? $setup : ['permissions' => array_keys(Access::opened($setup['grants'], $setup['fields']))];
     }
 
     /** ROLE_CODE made from a name, unique in the company. */
@@ -91,7 +108,11 @@ class Role extends Model
 
     public function scopeFor(string $branch): string
     {
-        return $this->is_system ? 'all' : ($this->scopes[$branch] ?? 'all');
+        if ($this->is_system) {
+            return 'all';
+        }
+
+        return $this->grants !== null ? Access::widest(array_column($this->reachOf($branch), 'scope')) : ($this->scopes[$branch] ?? 'all');
     }
 
     /** @return array<int, string> every key the role grants */
@@ -100,34 +121,40 @@ class Role extends Model
         return $this->is_system ? Access::keys() : ($this->permissions ?? []);
     }
 
+    /** @var array<string, array<int, array{scope: string, custom: array}>>|null */
+    private ?array $opened = null;
+
     /**
-     * What "Reset to default" goes back to: the shipped settings for a built-in role, the current settings of
-     * the role it was copied from for a custom role, or nothing at all.
+     * The scopes at which this role opens a permission key ($also, or "view" of the branch). Empty = not at all.
      *
-     * @return array{permissions: array<int, string>, scopes: array<string, string>, from: ?string}
+     * @return array<int, array{scope: string, custom: array}>
      */
-    public function defaults(): array
+    public function reachOf(string $branch, ?string $also = null): array
     {
-        if ($this->isBuiltIn() && ($def = config('access.roles')[$this->slug] ?? null)) {
-            return ['permissions' => Access::normalize($def['permissions'] ?? []), 'scopes' => $def['scopes'] ?? [], 'from' => 'the built-in settings'];
+        if ($this->grants !== null) {
+            $this->opened ??= Access::opened($this->grants, $this->fields ?? []);
+
+            return $this->opened[$also ?? "$branch.view"] ?? [];
         }
-        if ($this->parent) {
-            return ['permissions' => $this->parent->grants(), 'scopes' => $this->parent->scopes ?? [], 'from' => $this->parent->name];
+        $view = in_array('view', Access::branches()[$branch]['actions'] ?? [], true);
+        foreach (array_filter([$view ? "$branch.view" : null, $also]) as $key) {
+            if (! in_array($key, $this->permissions ?? [], true)) {
+                return [];
+            }
         }
 
-        return ['permissions' => [], 'scopes' => [], 'from' => null];
+        return [['scope' => $this->scopeFor($branch), 'custom' => $this->custom_scope ?? []]];
     }
 
-    /** The widest reach this role has on any people-data menu it can open (own, team, department, all). */
-    public function widestScope(): ?string
+    /** The actions of this role, whichever way it was saved. @return array{grants: array<string, array>, fields: array<string, array>} */
+    public function configuration(): array
     {
         if ($this->is_system) {
-            return 'all';
+            return Access::defaultGrants('super-admin');
         }
-        $scopes = collect(Access::branches())->filter(fn ($b, $k) => ($b['scoped'] ?? false) && in_array("$k.view", $this->permissions ?? [], true))
-            ->keys()->map(fn ($k) => $this->scopeFor($k));
 
-        return $scopes->isEmpty() ? null : Access::widest($scopes->all());
+        return $this->grants !== null ? ['grants' => $this->grants, 'fields' => $this->fields ?? []]
+            : Access::fromPermissions($this->permissions ?? [], $this->scopes ?? [], $this->custom_scope ?? []);
     }
 
     public function sensitiveKeys(): array

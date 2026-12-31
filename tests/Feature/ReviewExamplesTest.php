@@ -47,6 +47,11 @@ it('adds only the missing review logins and sample requests of the review employ
         ->and($employee->reporting_manager_id)->not->toBeNull()
         ->and(ApprovalAssignment::withoutGlobalScopes()->where('status', 'pending')->pluck('workflow')->sort()->values()->all())
         ->toBe(['attendance_corrections', 'leave_requests', 'profile_changes', 'wfh_requests']);
+
+    // The pages that list the samples open.
+    $admin = User::where('email', 'review.superadmin@example.com')->sole();
+    $this->actingAs($admin)->get('/attendance/corrections')->assertOk();
+    $this->actingAs($admin)->get('/approval-monitoring')->assertOk();
 });
 
 it('does nothing where the review company does not exist', function () {

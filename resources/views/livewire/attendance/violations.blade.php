@@ -48,6 +48,8 @@
                 @if ($reviewed->reversal_note)<p><span class="text-slate-500">Taken back</span> · {{ $reviewed->reversal_note }}</p>@endif
                 @if ($own)<p class="text-slate-600">This is about you, so somebody else decides it.</p>@endif
 
+                @if (in_array($reviewed->id, $asked))<p class="rounded-md bg-amber-50 px-3 py-2 text-amber-900">Sent for approval. It is posted once every level has approved it.</p>@php $may = false; @endphp @endif
+                @error('process')<p class="error">{{ $message }}</p>@enderror
                 @if ($may && $reviewed->status === 'pending')
                     <div class="grid gap-3 border-t border-slate-200 pt-4 sm:grid-cols-2">
                         <div><label class="label" for="act">Action</label><select id="act" wire:model.live="action" class="input">@foreach (\App\Models\AttendanceViolation::ACTIONS as $key => $label)@if ($reviewed->days > 0 || $key === 'warning')<option value="{{ $key }}">{{ $label }}</option>@endif @endforeach</select>@error('action')<p class="error">{{ $message }}</p>@enderror</div>
@@ -60,7 +62,7 @@
                     <div class="flex flex-wrap justify-end gap-2">
                         @if ($reviewed->status === 'pending')
                             <button type="button" class="btn" wire:click="decide({{ $reviewed->id }}, false)" wire:loading.attr="disabled">Reject</button>
-                            <button type="button" class="btn-primary" wire:click="decide({{ $reviewed->id }}, true)" wire:confirm="Post this penalty? The employee is told." wire:loading.attr="disabled">Approve and post</button>
+                            <button type="button" class="btn-primary" wire:click="decide({{ $reviewed->id }}, true)" wire:confirm="Send this penalty for approval?" wire:loading.attr="disabled">Finalize</button>
                         @else
                             <button type="button" class="btn" wire:click="reverse({{ $reviewed->id }})" wire:confirm="Take this penalty back?" wire:loading.attr="disabled">Take back</button>
                         @endif

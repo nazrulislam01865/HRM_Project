@@ -1,9 +1,12 @@
 <div>
     <x-page-header title="Payroll handoff" subtitle="Days payroll has to know about. Days only: no salary is calculated here." :crumbs="['Attendance', 'Month end', 'Payroll handoff']">
-        @can('payroll_handoff.export')<button type="button" wire:click="export" wire:loading.attr="disabled" class="btn-primary" @disabled(! $closed)>Export payroll CSV</button>@endcan
+        @can('payroll_handoff.export')<button type="button" wire:click="export" wire:loading.attr="disabled" class="btn-primary" @disabled(! $closed || ! $mayExport)>Export payroll CSV</button>@endcan
+        @if ($closed && ! $mayExport && ! $asked) @can('payroll_handoff.update')<button type="button" wire:click="submit" wire:loading.attr="disabled" class="btn">Send for approval</button>@endcan @endif
     </x-page-header>
     @include('livewire.leave.flash')
     <div class="card mb-4 grid gap-3 p-4 sm:flex">@include('livewire.attendance.month-filter')</div>
+    @error('process')<p class="mb-4 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700" role="alert">{{ $message }}</p>@enderror
+    @if ($closed && ! $mayExport)<p class="mb-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">{{ $asked ? 'The handoff is waiting for approval. The export opens once it is approved.' : 'Send the handoff for approval first. Then it can be exported.' }}</p>@endif
     @unless ($closed)
         <p class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900"><span>This month is still open. Close it first, then export.</span>@can('attendance_closing.view')<a href="{{ route('attendance.closing', ['month' => $start->format('Y-m')]) }}" wire:navigate class="font-medium underline">Monthly closing</a>@endcan</p>
     @endunless

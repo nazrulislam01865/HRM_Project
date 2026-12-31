@@ -5,6 +5,8 @@ use App\Livewire\EmployeeForm;
 use App\Models\Company;
 use App\Models\Department;
 use App\Models\Employee;
+use App\Models\EmployeeDraft;
+use App\Models\HrDocument;
 use App\Models\Position;
 use Livewire\Livewire;
 
@@ -135,7 +137,7 @@ test('add employee can be saved as a draft, continued later and the draft is rem
     Livewire::test(EmployeeForm::class)->set('firstName', 'Sara')->set('departmentId', $dept->id)
         ->call('saveDraft')->assertHasNoErrors();
 
-    $draft = \App\Models\EmployeeDraft::firstOrFail();
+    $draft = EmployeeDraft::firstOrFail();
     expect($draft->label)->toBe('Sara')->and($draft->data['departmentId'])->toBe($dept->id);
     expect(Employee::count())->toBe(0);
 
@@ -146,18 +148,18 @@ test('add employee can be saved as a draft, continued later and the draft is rem
         ->assertSet('firstName', 'Sara')->assertSet('departmentId', $dept->id)->assertSet('draftId', $draft->id)
         ->set(validEmployee($dept, $pos))->call('save')->assertHasNoErrors();
 
-    expect(Employee::count())->toBe(1)->and(\App\Models\EmployeeDraft::count())->toBe(0);
+    expect(Employee::count())->toBe(1)->and(EmployeeDraft::count())->toBe(0);
 });
 
 test('a draft can be deleted', function () {
     [$company] = companyWithStructure();
     test()->actingAs(makeUser($company, ['employees.manage']));
     Livewire::test(EmployeeForm::class)->set('workEmail', 'x@y.com')->call('saveDraft');
-    $draft = \App\Models\EmployeeDraft::firstOrFail();
+    $draft = EmployeeDraft::firstOrFail();
     expect($draft->label)->toBe('x@y.com');
 
     Livewire::test(EmployeeForm::class)->call('deleteDraft', $draft->id);
-    expect(\App\Models\EmployeeDraft::count())->toBe(0);
+    expect(EmployeeDraft::count())->toBe(0);
 });
 
 test('a work email already used by another employee is refused, whatever its case', function () {
@@ -180,7 +182,7 @@ test('employee names may not contain numbers or symbols', function () {
         Livewire::test(EmployeeForm::class)->set(['firstName' => $bad] + validEmployee($dept, $pos))->call('save')->assertHasErrors('firstName');
     }
     Livewire::test(EmployeeForm::class)->set(['lastName' => 'Khan_1'] + validEmployee($dept, $pos))->call('save')->assertHasErrors('lastName');
-    Livewire::test(EmployeeForm::class)->set(['firstName' => "Anne-Marie", 'lastName' => "O'Brien"] + validEmployee($dept, $pos))->call('save')->assertHasNoErrors();
+    Livewire::test(EmployeeForm::class)->set(['firstName' => 'Anne-Marie', 'lastName' => "O'Brien"] + validEmployee($dept, $pos))->call('save')->assertHasNoErrors();
 });
 
 test('directory filters by on-site, remote, hybrid and on leave', function () {
@@ -206,11 +208,12 @@ test('documents ticked while adding an employee are reviewed in the form first, 
     [$company, $dept, $pos] = companyWithStructure();
     $nda = makeTemplate($company, 'NDA');
     $handbook = makeTemplate($company, 'Handbook');
-    $offer = App\Models\HrDocument::withoutGlobalScopes()->create(['company_id' => $company->id, 'title' => 'Offer', 'category' => 'Offer letter', 'version' => '1.0',
+    $offer = HrDocument::withoutGlobalScopes()->create(['company_id' => $company->id, 'title' => 'Offer', 'category' => 'Offer letter', 'version' => '1.0',
         'status' => 'active', 'source' => 'text', 'is_html' => true, 'content' => '<p>Dear {{employee_name}}, salary {{salary_amount}}.</p>',
         'footer' => ['left' => '{{company_name}}', 'center' => '', 'right' => 'Page {{page}} of {{pages}}']]);
     $archived = makeTemplate($company, 'Old policy');
     $archived->update(['archived_at' => now()]);
+    withoutApproval($company, 'onboarding');
     test()->actingAs(makeUser($company, ['employees.manage']));
 
     Livewire::test(EmployeeForm::class)->set(validEmployee($dept, $pos))->set('documentIds', [(string) $archived->id])
@@ -242,7 +245,7 @@ test('office city is chosen from the cities of the work country', function () {
     $company = Company::create(['name' => 'A', 'code' => 'A']);
     test()->actingAs(makeUser($company, ['employees.manage']));
 
-    $c = Livewire::test(\App\Livewire\EmployeeForm::class)->set('workCountry', 'Bangladesh')
+    $c = Livewire::test(EmployeeForm::class)->set('workCountry', 'Bangladesh')
         ->assertSee('Chattogram')->assertDontSee('Shanghai')->set('officeCity', 'Dhaka')
         ->set('workCountry', 'China')->assertSet('officeCity', '')->assertSee('Shanghai')
         ->set('officeCity', 'Dhaka')->call('save')->assertHasErrors('officeCity');

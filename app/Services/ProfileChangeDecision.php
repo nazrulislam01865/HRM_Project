@@ -11,34 +11,34 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
-/** Applies a decision (approve or reject) to chosen items of a profile change request. Used by reviewers and by the SLA auto-reject. */
+/** Applies a decision (approve or reject) to chosen items of a profile change request. Used by reviewers, and when the process needs no approval. */
 class ProfileChangeDecision
 {
     /** @param  array<int, string>  $keys  the change keys being decided */
-    public function decide(ProfileChangeRequest $request, string $decision, array $keys, string $comment, ?User $by, bool $automatic = false, bool $final = false): void
+    public function decide(ProfileChangeRequest $request, string $decision, array $keys, string $comment, ?User $by, bool $automatic = false, bool $override = false): void
     {
-        DB::transaction(function () use ($request, $decision, $keys, $comment, $by, $automatic, $final) {
+        DB::transaction(function () use ($request, $decision, $keys, $comment, $by, $automatic, $override) {
             // One decision at a time, so two approvers cannot decide the same step.
             $request->setRawAttributes(ProfileChangeRequest::withoutGlobalScopes()->lockForUpdate()->findOrFail($request->id)->getAttributes(), true);
-            $this->apply($request, $decision, $keys, $comment, $by, $automatic, $final);
+            $this->apply($request, $decision, $keys, $comment, $by, $automatic, $override);
         });
     }
 
-    private function apply(ProfileChangeRequest $request, string $decision, array $keys, string $comment, ?User $by, bool $automatic, bool $final): void
+    private function apply(ProfileChangeRequest $request, string $decision, array $keys, string $comment, ?User $by, bool $automatic, bool $override): void
     {
         $routing = app(ApprovalRouting::class);
         if ($by) {
-            $routing->authorize('profile_changes', $request->id, $by, $final);
+            $routing->authorize('profile_changes', $request->id, $by, $override, $decision === 'approved');
         }
         $waiting = $routing->current('profile_changes', $request->id);
         // Another step follows: nothing is applied yet, so this approver has to agree to everything that is left.
-        if ($by && $decision === 'approved' && ! $final && $waiting && $routing->next($waiting, $by)) {
+        if ($by && $decision === 'approved' && $waiting && ($routing->next($waiting, $by) || $waiting->pool === 'group')) {
             if (collect($request->changes)->where('decision', 'pending')->pluck('key')->diff($keys)->isNotEmpty()) {
                 throw ValidationException::withMessages(['selected.'.$request->id => 'Someone else approves after you. Reject what is wrong first, then approve all the rest together.']);
             }
-            $routing->advance('profile_changes', $request->id, $by, $comment);
-
-            return;
+            if ($routing->advance('profile_changes', $request->id, $by, $comment, $override)) {
+                return;
+            }
         }
         $request->loadMissing('employee.user');
         $changes = $request->changes;

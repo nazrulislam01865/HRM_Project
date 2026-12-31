@@ -90,7 +90,15 @@ class EmployeeDirectory extends Component
 
     public static function seesArchived(): bool
     {
-        return auth()->user()->can('work_details.update') || auth()->user()->can('work_details.delete');
+        return auth()->user()->can('work_details.archive') || auth()->user()->can('work_details.delete');
+    }
+
+    private function inCircle(Builder $everyone, string $circle): Builder
+    {
+        $user = auth()->user();
+
+        return ($circle === 'team' && $user->may('my_team.view') ? $everyone : Access::limit($everyone, $user, 'directory'))
+            ->when(in_array($circle, ['team', 'department'], true), fn ($q) => $q->whereIn('employees.id', Access::circle($user, $circle)->select('employees.id')));
     }
 
     /** The filtered list, without the chip, so each chip can show its own count. */
@@ -99,8 +107,10 @@ class EmployeeDirectory extends Component
         // "Archived" in the status filter swaps the list for the archived people, for those who may restore them.
         $archived = $this->status === 'archived' && self::seesArchived();
 
-        return ($archived ? Employee::onlyArchived() : Employee::query())
-            ->when(in_array($this->circle, ['team', 'department'], true), fn ($q) => $q->whereIn('employees.id', Access::circle(auth()->user(), $this->circle)->select('employees.id')))
+        // Everyone may see the names of their own team; anyone else only as far as "Employee directory" reaches.
+        $everyone = $archived ? Employee::onlyArchived() : Employee::query();
+
+        return $this->inCircle($everyone, $this->circle)
             ->when($this->search, function ($q) {
                 $term = '%'.str_replace(['%', '_'], ['\%', '\_'], $this->search).'%';
                 $q->where(fn ($w) => $w->where('display_name', 'ilike', $term)
@@ -204,7 +214,7 @@ class EmployeeDirectory extends Component
             'offices' => Employee::whereNotNull('office_city')->distinct()->orderBy('office_city')->pluck('office_city'),
             'chips' => self::CHIPS,
             'chipCounts' => $chipCounts,
-            'circleCounts' => ['' => $total, 'team' => Access::circle($user, 'team')->count(), 'department' => Access::circle($user, 'department')->count()],
+            'circleCounts' => ['' => $total, 'team' => $this->inCircle(Employee::query(), 'team')->count(), 'department' => $this->inCircle(Employee::query(), 'department')->count()],
             'leads' => Access::leads($user),
             'groups' => $groups,
             'heads' => $heads,

@@ -2,12 +2,25 @@
 
 use App\Livewire\DocumentAssign;
 use App\Livewire\DocumentTemplateBuilder;
+use App\Livewire\DocumentTracking;
 use App\Livewire\EmployeeDirectory;
+use App\Livewire\EmployeeForm;
+use App\Livewire\ProfileChangeReview;
+use App\Livewire\ProfileEdit;
+use App\Livewire\ProfileView;
+use App\Mail\DocumentAssigned;
+use App\Mail\DocumentResponse;
+use App\Mail\EmployeeInvited;
 use App\Models\Company;
 use App\Models\DocumentVariable;
+use App\Models\Employee;
+use App\Models\EmployeeDocument;
 use App\Models\EmployeeProfile;
 use App\Models\HrDocument;
+use App\Models\ProfileChangeRequest;
 use App\Services\DocumentService;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 
 test('variables are filled from the employee profile, aliases and custom variables mapped to a field', function () {
@@ -28,7 +41,7 @@ test('variables are filled from the employee profile, aliases and custom variabl
 });
 
 test('custom variables typed by HR reach the assigned document', function () {
-    Illuminate\Support\Facades\Mail::fake();
+    Mail::fake();
     $company = Company::create(['name' => 'A', 'code' => 'A']);
     $employee = employeeFor(makeUser($company, ['profile.self']), $company);
     $doc = HrDocument::withoutGlobalScopes()->create(['company_id' => $company->id, 'title' => 'Offer', 'category' => 'Offer letter', 'version' => '1.0',
@@ -80,10 +93,10 @@ test('anyone with an employee record gets their own profile menus next to what t
 });
 
 test('the template footer is designed in the builder and printed in the Word file and the PDF', function () {
-    Illuminate\Support\Facades\Storage::fake('public');
+    Storage::fake('public');
     $company = Company::create(['name' => 'Acme Ltd', 'code' => 'A', 'theme_primary' => '#123456']);
     $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=');
-    Illuminate\Support\Facades\Storage::disk('public')->put('logos/acme.png', $png);
+    Storage::disk('public')->put('logos/acme.png', $png);
     $company->update(['logo_path' => 'logos/acme.png']);
     test()->actingAs(makeUser($company, ['documents.manage']));
 
@@ -118,24 +131,25 @@ test('the template footer is designed in the builder and printed in the Word fil
 });
 
 test('details only the employee knows are not asked of HR: the document waits for their profile, then goes out filled', function () {
-    Illuminate\Support\Facades\Mail::fake();
+    Mail::fake();
     [$company, $dept, $pos] = companyWithStructure();
     $offer = HrDocument::withoutGlobalScopes()->create(['company_id' => $company->id, 'title' => 'Offer', 'category' => 'Offer letter', 'version' => '1.0',
         'status' => 'active', 'source' => 'text', 'is_html' => true,
         'content' => '<p>{{employee_name}} earns {{salary_amount}}, lives at {{present_address}}, NID {{nid_number}}.</p>']);
+    withoutApproval($company, 'onboarding');
     test()->actingAs(makeUser($company, ['employees.manage']));
 
-    $form = Livewire::test(App\Livewire\EmployeeForm::class)->set(validEmployee($dept, $pos))->set('documentIds', [(string) $offer->id])
+    $form = Livewire::test(EmployeeForm::class)->set(validEmployee($dept, $pos))->set('documentIds', [(string) $offer->id])
         ->call('reviewDocument', $offer->id)->assertViewHas('reviewWaiting', ['present_address', 'nid_number'])->assertSee('Filled in by Sara Khan');
     // HR only has to give the salary; the address and NID are the employee's.
     $form->call('confirmReview')->assertHasErrors('reviewValues.salary_amount')->assertHasNoErrors(['reviewValues.present_address', 'reviewValues.nid_number'])
         ->set('reviewValues.salary_amount', '50,000')->call('confirmReview')->assertHasNoErrors()
         ->call('save')->assertHasNoErrors();
-    $employee = App\Models\Employee::first();
-    $doc = App\Models\EmployeeDocument::where('employee_id', $employee->id)->sole();
+    $employee = Employee::first();
+    $doc = EmployeeDocument::where('employee_id', $employee->id)->sole();
     expect($doc->status)->toBe('scheduled')->and($employee->documents()->count())->toBe(0)
         ->and(session('status'))->toContain('Offer will be sent automatically once Sara submits their profile');
-    Illuminate\Support\Facades\Mail::assertNotSent(App\Mail\DocumentAssigned::class);
+    Mail::assertNotSent(DocumentAssigned::class);
 
     // The employee leaves the NID out: the document comes back to HR as a draft instead of going out with a blank.
     EmployeeProfile::withoutGlobalScopes()->create(['company_id' => $company->id, 'employee_id' => $employee->id, 'education' => [], 'employment' => [], 'saved_sections' => [],
@@ -156,7 +170,7 @@ test('details only the employee knows are not asked of HR: the document waits fo
 });
 
 test('the assign page holds a document for an employee who has not submitted their profile, but not for one who has', function () {
-    Illuminate\Support\Facades\Mail::fake();
+    Mail::fake();
     $company = Company::create(['name' => 'A', 'code' => 'A']);
     $new = employeeFor(makeUser($company, ['profile.self']), $company, 'EMP-1');
     $done = employeeFor(makeUser($company, ['profile.self']), $company, 'EMP-2');
@@ -165,18 +179,18 @@ test('the assign page holds a document for an employee who has not submitted the
         'status' => 'active', 'source' => 'text', 'is_html' => true, 'content' => '<p>{{employee_name}}, NID {{nid_number}}</p>']);
     test()->actingAs(makeUser($company, ['documents.manage']));
 
-    Livewire::test(App\Livewire\DocumentAssign::class)->set('templateId', $doc->id)->call('addEmployee', $new->id)
+    Livewire::test(DocumentAssign::class)->set('templateId', $doc->id)->call('addEmployee', $new->id)
         ->assertSee('Employee fills in')->call('send')->assertHasNoErrors()->assertRedirect();
-    expect(App\Models\EmployeeDocument::where('employee_id', $new->id)->value('status'))->toBe('scheduled')
+    expect(EmployeeDocument::where('employee_id', $new->id)->value('status'))->toBe('scheduled')
         ->and(session('status'))->toContain('submit their profile');
 
     // Their profile is in and the NID is still empty: HR must enter it.
-    Livewire::test(App\Livewire\DocumentAssign::class)->set('templateId', $doc->id)->call('addEmployee', $done->id)
+    Livewire::test(DocumentAssign::class)->set('templateId', $doc->id)->call('addEmployee', $done->id)
         ->call('send')->assertHasErrors('values.nid_number');
 });
 
 test('review fixes: unsent downloads, stuck release, onboarding step, no-login drafts, notices and work-details edit', function () {
-    Illuminate\Support\Facades\Mail::fake();
+    Mail::fake();
     [$company, $dept, $pos] = companyWithStructure();
     $me = makeUser($company, ['profile.self']);
     $employee = employeeFor($me, $company, 'EMP-9');
@@ -198,60 +212,62 @@ test('review fixes: unsent downloads, stuck release, onboarding step, no-login d
     // 2. A correction request filed while the first submission is checked must not leave it stuck.
     $profile = EmployeeProfile::withoutGlobalScopes()->create(['company_id' => $company->id, 'employee_id' => $employee->id, 'education' => [], 'employment' => [],
         'saved_sections' => [], 'data' => [], 'id_document_number' => 'N-1', 'submitted_at' => now()]);
-    $first = App\Models\ProfileChangeRequest::create(['employee_id' => $employee->id, 'reason' => 'x', 'changes' => [['key' => 'personal_phone', 'label' => 'Phone', 'current' => '', 'requested' => '+8801711111111', 'decision' => 'pending', 'initial' => true]]]);
-    $second = App\Models\ProfileChangeRequest::create(['employee_id' => $employee->id, 'reason' => 'y', 'changes' => [['key' => 'personal_email', 'label' => 'Email', 'current' => '', 'requested' => 'a@b.co', 'decision' => 'pending']]]);
-    $reviewer = makeUser($company, ['profile-changes.review', 'employees.manage']);
+    $first = ProfileChangeRequest::create(['employee_id' => $employee->id, 'reason' => 'x', 'changes' => [['key' => 'personal_phone', 'label' => 'Phone', 'current' => '', 'requested' => '+8801711111111', 'decision' => 'pending', 'initial' => true]]]);
+    $second = ProfileChangeRequest::create(['employee_id' => $employee->id, 'reason' => 'y', 'changes' => [['key' => 'personal_email', 'label' => 'Email', 'current' => '', 'requested' => 'a@b.co', 'decision' => 'pending']]]);
+    $reviewer = hrUser($company);
     test()->actingAs($reviewer);
-    $review = Livewire::test(App\Livewire\ProfileChangeReview::class);
-    $review->set('selected.'.$first->id, ['personal_phone'])->call('decide', $first->id, 'approved');
+    $review = Livewire::test(ProfileChangeReview::class);
+    $review->set('selected.'.$first->id, ['personal_phone'])->set('comment.'.$first->id, 'Checked')->call('decide', $first->id, 'approved');
     expect($held->fresh()->status)->toBe('scheduled');
-    $review->set('selected.'.$second->id, ['personal_email'])->call('decide', $second->id, 'approved');
+    $review->set('selected.'.$second->id, ['personal_email'])->set('comment.'.$second->id, 'Checked')->call('decide', $second->id, 'approved');
     expect($held->fresh()->status)->toBe('sent')->and($held->fresh()->content)->toContain('Li Wei NID N-1')->not->toContain('Changed later');
 
     // 8. Revoking tells the employee.
     test()->actingAs(makeUser($company, ['documents.manage']));
-    Livewire::test(App\Livewire\DocumentTracking::class)->call('revoke', $held->id);
+    Livewire::test(DocumentTracking::class)->call('revoke', $held->id);
     expect($me->notifications()->get()->contains(fn ($n) => str_starts_with($n->data['title'] ?? '', 'Document withdrawn')))->toBeTrue();
-    Illuminate\Support\Facades\Mail::assertSent(App\Mail\DocumentResponse::class);
+    Mail::assertSent(DocumentResponse::class);
 
     // 11. HR corrects work details; the login email follows.
     $employee->update(['user_id' => $me->id, 'work_phone' => '+8801700000001']);
+    withoutApproval($company, 'employment_change');
     test()->actingAs(makeUser($company, ['employees.manage']));
-    Livewire::test(App\Livewire\EmployeeForm::class, ['employee' => $employee->fresh()])->assertSet('editingId', $employee->id)->assertSee('Edit work details')
+    Livewire::test(EmployeeForm::class, ['employee' => $employee->fresh()])->assertSet('editingId', $employee->id)->assertSee('Edit work details')
         ->set('firstName', 'Lee')->set('lastName', 'Wong')->set('workEmail', 'Lee.Wong@Example.com')->set('departmentId', $dept->id)->set('positionId', $pos->id)
         ->set('workCountry', 'Bangladesh')->set('officeCity', 'Dhaka')
         ->call('update')->assertHasNoErrors()->assertRedirect(route('employees.show', $employee));
     expect($employee->fresh()->display_name)->toBe('Lee Wong')->and($me->fresh()->email)->toBe('lee.wong@example.com')
-        ->and(App\Models\Employee::count())->toBe(1);
+        ->and(Employee::count())->toBe(1);
 });
 
 test('without a login nothing is sent: documents wait for the portal invite, then go out', function () {
-    Illuminate\Support\Facades\Mail::fake();
+    Mail::fake();
     [$company, $dept, $pos] = companyWithStructure();
     $plain = HrDocument::withoutGlobalScopes()->create(['company_id' => $company->id, 'title' => 'Handbook', 'category' => 'Policy', 'version' => '1.0',
         'status' => 'active', 'source' => 'text', 'is_html' => true, 'content' => '<p>{{employee_name}} read the handbook.</p>']);
     $nda = HrDocument::withoutGlobalScopes()->create(['company_id' => $company->id, 'title' => 'NDA', 'category' => 'Legal agreement', 'version' => '1.0',
         'status' => 'active', 'source' => 'text', 'is_html' => true, 'content' => '<p>{{employee_name}} NID {{nid_number}}</p>']);
+    withoutApproval($company, 'onboarding');
     test()->actingAs(makeUser($company, ['employees.manage', 'documents.manage']));
 
-    Livewire::test(App\Livewire\EmployeeForm::class)->set(validEmployee($dept, $pos))->set('createLogin', false)->set('documentIds', [(string) $plain->id, (string) $nda->id])
+    Livewire::test(EmployeeForm::class)->set(validEmployee($dept, $pos))->set('createLogin', false)->set('documentIds', [(string) $plain->id, (string) $nda->id])
         ->call('reviewDocument', $plain->id)->assertSee('No login will be created')->call('confirmReview')
         ->call('reviewDocument', $nda->id)->call('confirmReview')
         ->assertSee('Reviewed · on hold until invited')->call('save')->assertHasNoErrors();
-    $employee = App\Models\Employee::sole();
+    $employee = Employee::sole();
     expect($employee->user_id)->toBeNull()
-        ->and(App\Models\EmployeeDocument::pluck('status')->unique()->all())->toBe(['scheduled'])
-        ->and(App\Models\EmployeeDocument::first()->stateLabel())->toBe('Waiting for login')
+        ->and(EmployeeDocument::pluck('status')->unique()->all())->toBe(['scheduled'])
+        ->and(EmployeeDocument::first()->stateLabel())->toBe('Waiting for login')
         ->and(session('status'))->toContain('on hold because Sara has no login yet');
-    Illuminate\Support\Facades\Mail::assertNotSent(App\Mail\DocumentAssigned::class);
+    Mail::assertNotSent(DocumentAssigned::class);
 
     // The profile shows why, and HR invites them: the handbook goes out, the NDA waits for their profile.
-    Livewire::test(App\Livewire\ProfileView::class, ['employee' => $employee])->assertSee('No portal login yet')->assertSee('Invite to portal')
+    Livewire::test(ProfileView::class, ['employee' => $employee])->assertSee('No portal login yet')->assertSee('Invite to portal')
         ->call('invite')->assertRedirect(route('employees.show', $employee));
     expect($employee->fresh()->user_id)->not->toBeNull()
-        ->and(App\Models\EmployeeDocument::where('title', 'Handbook')->value('status'))->toBe('sent')
-        ->and(App\Models\EmployeeDocument::where('title', 'NDA')->first()->stateLabel())->toBe('Waiting for profile');
-    Illuminate\Support\Facades\Mail::assertSent(App\Mail\EmployeeInvited::class);
+        ->and(EmployeeDocument::where('title', 'Handbook')->value('status'))->toBe('sent')
+        ->and(EmployeeDocument::where('title', 'NDA')->first()->stateLabel())->toBe('Waiting for profile');
+    Mail::assertSent(EmployeeInvited::class);
 });
 test('an employee sees only the menus their role allows; the address copy button fills the permanent address', function () {
     [$company] = companyWithStructure();
@@ -268,7 +284,7 @@ test('an employee sees only the menus their role allows; the address copy button
 
     expect(config('profile.sections.Personal Information') ?? array_merge(...array_values(config('profile.sections'))))->not->toHaveKey('local_name');
 
-    Livewire::test(App\Livewire\ProfileEdit::class, ['employee' => $employee])
+    Livewire::test(ProfileEdit::class, ['employee' => $employee])
         ->set('data.present_street', '1 Lake Rd')->set('data.present_city', 'Dhaka')->set('data.present_country', 'Bangladesh')->set('data.perm_street', 'old')
         ->call('copyPresentAddress')->assertSet('data.perm_street', '1 Lake Rd')->assertSet('data.perm_city', 'Dhaka')->assertSet('data.perm_country', 'Bangladesh');
 });

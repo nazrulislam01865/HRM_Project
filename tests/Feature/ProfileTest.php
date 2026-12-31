@@ -125,9 +125,9 @@ test('after submission changes become a request that HR approves per field', fun
     $request = ProfileChangeRequest::first();
     expect($request->status)->toBe('pending')->and($employee->fresh()->profileStatus())->toBe('Change awaiting approval');
 
-    test()->actingAs(makeUser($company, ['profile-changes.review']));
-    Livewire::test(ProfileChangeReview::class)->call('decide', $request->id, 'approved')->assertHasErrors('selected.'.$request->id);
-    Livewire::test(ProfileChangeReview::class)->set('selected', [$request->id => ['present_city']])->call('decide', $request->id, 'approved');
+    test()->actingAs(hrUser($company));
+    Livewire::test(ProfileChangeReview::class)->set('comment.'.$request->id, 'Checked')->call('decide', $request->id, 'approved')->assertHasErrors('selected.'.$request->id);
+    Livewire::test(ProfileChangeReview::class)->set('selected', [$request->id => ['present_city']])->set('comment.'.$request->id, 'Checked')->call('decide', $request->id, 'approved');
 
     expect($employee->fresh()->profile->data['present_city'])->toBe('Beijing')
         ->and($request->fresh()->status)->toBe('approved')
@@ -140,7 +140,7 @@ test('rejecting a change leaves the profile untouched', function () use ($person
     $employee->profileRecord()->update(['data' => $personal, 'submitted_at' => now()]);
     $request = ProfileChangeRequest::create(['company_id' => $company->id, 'employee_id' => $employee->id, 'reason' => 'r',
         'changes' => [['key' => 'present_city', 'label' => 'City', 'current' => 'C', 'requested' => 'Z', 'decision' => 'pending']]]);
-    test()->actingAs(makeUser($company, ['profile-changes.review']));
+    test()->actingAs(hrUser($company));
 
     Livewire::test(ProfileChangeReview::class)->set('selected', [$request->id => ['present_city']])->set('comment.'.$request->id, 'Please redo.')->call('decide', $request->id, 'rejected');
 
@@ -211,8 +211,8 @@ test('after submission a new passport goes to HR and is applied on approval', fu
     expect($employee->fresh()->profile->id_document_type)->toBe('NID');
 
     $request = ProfileChangeRequest::first();
-    test()->actingAs(makeUser($company, ['profile-changes.review']));
-    Livewire::test(ProfileChangeReview::class)->set('selected', [$request->id => ['id_document']])->call('decide', $request->id, 'approved');
+    test()->actingAs(hrUser($company));
+    Livewire::test(ProfileChangeReview::class)->set('selected', [$request->id => ['id_document']])->set('comment.'.$request->id, 'Checked')->call('decide', $request->id, 'approved');
 
     $profile = $employee->fresh()->profile;
     expect($profile->id_document_type)->toBe('Passport')->and($profile->id_document_number)->toBe('A1234567')
@@ -251,7 +251,7 @@ test('submitting a profile sends HR one review item and a notification; rejectin
     $company = Company::create(['name' => 'A', 'code' => 'A']);
     $me = makeUser($company, ['profile.self']);
     $employee = employeeFor($me, $company);
-    $hr = makeUser($company, ['profile-changes.review']);
+    $hr = hrUser($company);
     test()->actingAs($me);
 
     $c = Livewire::test(ProfileEdit::class, ['employee' => $employee]);

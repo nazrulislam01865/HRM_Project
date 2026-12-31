@@ -4,8 +4,6 @@ namespace App\Livewire;
 
 use App\Models\ApprovalAssignment;
 use App\Models\Employee;
-use App\Models\SlaPolicy;
-use App\Models\User;
 use App\Services\ApprovalDecision;
 use App\Services\ApprovalRouting;
 use App\Services\SlaEngine;
@@ -18,24 +16,19 @@ use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
 
-/** Every request on its way: who has it, how long, what is overdue or stuck, and the tools to get it moving again. */
+/** Every request on its way, within the scope of "Approval monitoring · View": who has it, what is overdue or on hold, and the tools to move it. */
 class ApprovalMonitoring extends Component
 {
     use WithPagination;
 
-    #[Url]
-    public string $tab = 'waiting';
+    #[Url(except: '')]
+    public string $status = '';
 
-    #[Url]
-    public string $workflow = '';
+    #[Url(except: '')]
+    public string $module = '';
 
-    #[Url]
-    public string $search = '';
-
+    #[Url(as: 'request')]
     public ?int $openId = null;
-
-    /** reassign, approve or reject */
-    public string $action = '';
 
     public ?int $toUser = null;
 
@@ -43,54 +36,52 @@ class ApprovalMonitoring extends Component
 
     public function updated(string $property): void
     {
-        if (in_array($property, ['tab', 'workflow', 'search'], true)) {
+        if (in_array($property, ['status', 'module'], true)) {
             $this->resetPage();
         }
     }
 
-    public function setTab(string $tab): void
-    {
-        $this->tab = in_array($tab, ['waiting', 'overdue', 'blocked', 'decided'], true) ? $tab : 'waiting';
-        $this->resetPage();
-    }
-
-    /** Assignments of the workflows and employees this user may see. */
+    /** The latest assignment of every request about the people this user may monitor. */
     private function visible(): Builder
     {
         $user = auth()->user();
-        $workflows = array_filter(array_keys(config('approvals.workflows')), fn ($w) => config("approvals.workflows.$w.employee_column") && $user->hasPermission($w.'.view'));
+        $people = Access::limit(Employee::withoutGlobalScope('archived'), $user, 'approval_monitoring');
 
-        return ApprovalAssignment::query()->where(function (Builder $q) use ($user, $workflows) {
-            $q->whereRaw('1 = 0');
-            foreach ($workflows as $workflow) {
-                $q->orWhere(fn ($w) => $w->where('workflow', $workflow)->whereIn('employee_id', Access::limit(Employee::withoutGlobalScope('archived'), $user, $workflow)->select('employees.id')));
-            }
-        });
+        return ApprovalAssignment::query()->whereNotNull('process')
+            ->whereIn('id', ApprovalAssignment::query()->selectRaw('max(id)')->groupBy('workflow', 'subject_id'))
+            ->where(fn (Builder $q) => $q->whereIn('employee_id', $people->select('employees.id'))->when($user->scopeFor('approval_monitoring') === 'all', fn ($w) => $w->orWhereNull('employee_id')));
     }
 
     private function item(): ApprovalAssignment
     {
-        return $this->visible()->with('employee')->where('status', 'pending')->findOrFail($this->openId);
+        return $this->visible()->with('employee', 'requester')->findOrFail($this->openId);
     }
 
-    public function open(int $id, string $action): void
+    public function open(int $id): void
     {
-        abort_unless(in_array($action, ['reassign', 'approve', 'reject'], true), 422);
+        $this->openId = $id;
         $this->reset('toUser', 'reason');
         $this->resetValidation();
-        [$this->openId, $this->action] = [$id, $action];
-        abort_unless(app(ApprovalRouting::class)->mayManage(auth()->user(), $this->item(), $action === 'reassign' ? 'reassign' : 'override'), 403);
     }
 
     public function close(): void
     {
-        $this->reset('openId', 'action', 'toUser', 'reason');
+        $this->reset('openId', 'toUser', 'reason');
+        $this->resetValidation();
+    }
+
+    private function why(): string
+    {
+        $this->validate(['reason' => ['required', 'string', 'min:5', 'max:500']]);
+
+        return trim($this->reason);
     }
 
     #[RequiresPermission('approval_monitoring.reassign')]
     public function reassign(ApprovalRouting $routing): void
     {
-        $this->validate(['toUser' => ['required', 'integer'], 'reason' => ['required', 'string', 'min:5', 'max:500']], [], ['toUser' => 'new approver']);
+        $this->validate(['toUser' => ['required', 'integer']], [], ['toUser' => 'new approver']);
+        $why = $this->why();
         $a = $this->item();
         $to = $routing->candidates($a)->firstWhere('id', $this->toUser);
         if (! $to) {
@@ -98,84 +89,63 @@ class ApprovalMonitoring extends Component
 
             return;
         }
-        $routing->reassign($a, $to, trim($this->reason), auth()->user());
-        $this->close();
+        $routing->reassign($a, $to, $why, auth()->user());
+        $this->open($a->id);
         session()->flash('status', "Given to {$to->name}. They have been told.");
     }
 
+    #[RequiresPermission('approval_monitoring.reassign')]
+    public function escalate(ApprovalRouting $routing): void
+    {
+        $why = $this->why();
+        $a = $this->item();
+        $found = $routing->escalate($a, $why, auth()->user());
+        $this->open($a->id);
+        session()->flash($found ? 'status' : 'error', $found ? 'Escalated to '.$routing->label($a->fresh()).'.' : 'The escalation authority cannot decide it. The request is on hold: reassign it.');
+    }
+
+    /** A Super Administrator approves the current level in place of its approver. Later levels still have to approve. */
     #[RequiresPermission('approval_monitoring.override')]
     public function override(ApprovalRouting $routing): void
     {
-        $this->validate(['reason' => ['required', 'string', 'min:5', 'max:500']]);
-        abort_unless(in_array($this->action, ['approve', 'reject'], true), 422);
+        $why = $this->why();
         $a = $this->item();
         abort_unless($routing->mayOverride(auth()->user(), $a), 403);
-        app(ApprovalDecision::class)->decide($a, $this->action === 'approve', trim($this->reason), auth()->user(), final: true);
-        $done = $this->action === 'approve' ? 'Approved' : 'Rejected';
+        app(ApprovalDecision::class)->decide($a, true, $why, auth()->user(), override: true);
+        $next = $routing->current($a->workflow, $a->subject_id);
         $this->close();
-        session()->flash('status', "$done. The employee has been told, and your reason is in the audit log.");
+        session()->flash('status', $next ? 'This level is approved. The request is now with '.$routing->label($next).'.' : 'Approved. That was the last level.');
     }
 
-    #[RequiresPermission('approval_monitoring.reassign')]
-    public function remind(int $id, ApprovalRouting $routing): void
+    /** @return Collection<int, ApprovalAssignment> with state and waited (hours) on each */
+    private function rows(SlaEngine $sla): Collection
     {
-        $this->openId = $id;
-        $a = $this->item();
-        $this->openId = null;
-        abort_unless($routing->mayManage(auth()->user(), $a, 'reassign'), 403);
-        $count = $routing->remind($a);
-        session()->flash('status', $count ? 'Reminder sent to '.$count.' '.str('person')->plural($count).'.' : 'Nobody can decide this one. Reassign it.');
-    }
+        $clock = $sla->clock(auth()->user()->company);
 
-    /** @return Collection<int, ApprovalAssignment> waiting requests with deciders, waited (hours) and overdue on each */
-    private function waiting(): Collection
-    {
-        $company = auth()->user()->company;
-        $settings = $company->approvalSettings();
-        $limits = SlaPolicy::where('is_active', true)->get()->groupBy('workflow')->map->min('threshold_hours');
-        $routing = app(ApprovalRouting::class);
-        $sla = app(SlaEngine::class);
-
-        return $this->visible()->with('employee', 'approver')->where('status', 'pending')->oldest()->get()->each(function (ApprovalAssignment $a) use ($routing, $sla, $settings, $limits) {
-            // Counted from the first step: the employee has been waiting since then.
-            $since = $routing->trail($a->workflow, $a->subject_id)->first()?->created_at ?? $a->created_at;
-            $a->setRelation('deciders', $routing->deciders($a));
-            $a->waited = $sla->waitedHours($since, now(), (bool) $settings['skip_weekends'], (array) $settings['holidays']);
-            $a->overdue = isset($limits[$a->workflow]) && $a->waited >= $limits[$a->workflow];
+        return $this->visible()->with('employee', 'requester', 'decider')->latest('id')->limit(1000)->get()->each(function (ApprovalAssignment $a) use ($sla, $clock) {
+            $a->state = $sla->state($a, $clock);
+            $a->waited = $a->status === 'pending' ? $sla->hours($a, now(), $clock) : null;
         });
     }
 
-    public function render()
+    public function render(ApprovalRouting $routing, SlaEngine $sla)
     {
-        $waiting = $this->waiting();
-        $counts = ['waiting' => $waiting->count(), 'overdue' => $waiting->where('overdue', true)->count(),
-            'blocked' => $waiting->filter(fn ($a) => $a->deciders->isEmpty())->count(),
-            'decided' => $this->visible()->whereIn('status', ['approved', 'rejected'])->where('decided_at', '>=', now()->subDays(30))->count()];
-
-        $term = mb_strtolower(trim($this->search));
-        $rows = match ($this->tab) {
-            'overdue' => $waiting->where('overdue', true),
-            'blocked' => $waiting->filter(fn ($a) => $a->deciders->isEmpty()),
-            'decided' => $this->visible()->with('employee', 'decider', 'approver')->whereIn('status', ['approved', 'rejected'])->where('decided_at', '>=', now()->subDays(30))->latest('decided_at')->get(),
-            default => $waiting,
-        };
-        $rows = $rows->when($this->workflow !== '', fn ($r) => $r->where('workflow', $this->workflow))
-            ->when($term !== '', fn ($r) => $r->filter(fn ($a) => str_contains(mb_strtolower($a->employee?->display_name.' '.$a->employee?->employee_code), $term)))->values();
+        $all = $this->rows($sla);
+        $rows = $all->when($this->status !== '', fn ($r) => $r->where('state', $this->status))
+            ->when($this->module !== '', fn ($r) => $r->filter(fn ($a) => config("approvals.processes.{$a->process}.module") === $this->module))->values();
         $page = $this->getPage();
         $items = $rows->forPage($page, 20)->values();
-        $decision = app(ApprovalDecision::class);
-        $routing = app(ApprovalRouting::class);
-        $item = $this->openId ? $this->item() : null;
+        $item = $this->openId ? $all->firstWhere('id', $this->openId) : null;
+        $me = auth()->user();
+        $manages = $item && $me->can('approval_monitoring.reassign') && $routing->mayManage($me, $item);
 
         return view('livewire.approval-monitoring', [
-            'counts' => $counts,
+            'counts' => ['pending' => $all->whereIn('state', ['pending', 'clarification'])->count(), 'overdue' => $all->where('state', 'overdue')->count(), 'blocked' => $all->where('state', 'blocked')->count(), 'approved' => $all->where('state', 'approved')->count()],
             'rows' => new LengthAwarePaginator($items, $rows->count(), 20, $page, ['path' => route('approval-monitoring')]),
-            'cards' => $items->groupBy('workflow')->map(fn ($g, $w) => $decision->cards($w, $g->pluck('subject_id')->all())),
-            'workflows' => collect(config('approvals.workflows'))->filter(fn ($d) => $d['employee_column'])->map->label,
-            'routing' => $routing,
-            'me' => auth()->user(),
-            'item' => $item,
-            'candidates' => $item && $this->action === 'reassign' ? $routing->candidates($item) : collect(),
+            'cards' => $items->when($item, fn ($i) => $i->push($item))->groupBy('workflow')->map(fn ($g, $w) => app(ApprovalDecision::class)->cards($w, $g->pluck('subject_id')->unique()->all())),
+            'modules' => collect(config('approvals.processes'))->pluck('module')->unique()->values(), 'routing' => $routing,
+            'item' => $item, 'manages' => $manages, 'overrides' => $item && $routing->mayOverride($me, $item) && ! $item->waitsForInfo(),
+            'candidates' => $manages ? $routing->candidates($item) : collect(), 'trail' => $item ? $routing->trail($item->workflow, $item->subject_id)->load('requester') : null,
         ]);
     }
 }

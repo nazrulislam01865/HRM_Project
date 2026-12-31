@@ -2,7 +2,7 @@
 
 use App\Models\Employee;
 use App\Models\EmployeeDocument;
-use App\Services\AccessApprovals;
+use App\Services\AccessControl;
 use App\Services\Attendance\DayBuilder;
 use App\Services\DocumentService;
 use App\Services\Leave\Entitlements;
@@ -32,11 +32,11 @@ Artisan::command('documents:remind', function () {
 
 Schedule::command('documents:remind')->dailyAt('08:00');
 
-// Daily: end temporary roles after their last day; warn the holder and the requester 7 days and 1 day before.
+// Daily: planned lifecycle changes, and roles past their expiry; warns 7 days and 1 day before.
 Artisan::command('access:sweep', function () {
-    [$ended, $warned] = app(AccessApprovals::class)->sweep();
-    $this->info("Ended $ended temporary role(s), sent $warned warning(s).");
-})->purpose('End expired temporary roles and warn before they end');
+    [$ended, $warned, $applied] = app(AccessControl::class)->sweep();
+    $this->info("Ended $ended temporary role(s), sent $warned warning(s), made $applied planned change(s).");
+})->purpose('End expired roles, warn before they end, and make planned lifecycle changes');
 
 Schedule::command('access:sweep')->dailyAt('00:15');
 
@@ -59,7 +59,7 @@ Schedule::command('leave:daily')->dailyAt('00:30');
 
 // Hourly, because the day ends at a different time in each country: close days with nothing or no check-out recorded.
 Artisan::command('attendance:close', function () {
-    app(DayBuilder::class)->fill(Employee::withoutGlobalScopes()->whereNull('archived_at')->get(), now()->subDays(7)->toDateString(), now()->toDateString());
+    app(DayBuilder::class)->fill(Employee::withoutGlobalScopes()->whereNull('archived_at')->where('status', '!=', 'terminated')->get(), now()->subDays(7)->toDateString(), now()->toDateString());
     $this->info('Attendance days are up to date.');
 })->purpose('Close attendance days: absent, on leave, holiday, missing check-out');
 

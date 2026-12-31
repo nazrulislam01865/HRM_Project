@@ -53,16 +53,13 @@ class User extends Authenticatable
         return $this->hasMany(UserRole::class)->withoutGlobalScopes();
     }
 
-    /** @var array<int, array{role: Role, scope: ?string, assignment: ?UserRole, as?: User}>|null */
+    /** @var array<int, array{role: Role, scope: ?string, assignment: ?UserRole}>|null */
     private ?array $accessGrants = null;
 
     private int $accessGrantsVersion = -1;
 
     /** Bumped whenever a role or role assignment changes, so combined access is worked out again. */
     public static int $accessVersion = 0;
-
-    /** Users whose delegated access is being worked out right now (stops two people covering for each other looping). */
-    private static array $resolving = [];
 
     /**
      * The roles that give this person access today: their main role plus every approved extra or temporary
@@ -91,24 +88,6 @@ class User extends Authenticatable
             }
         }
 
-        // Covering for an approver who is away: the permissions of that workflow only, at the approver's reach.
-        if ($this->exists && ! in_array($this->id, static::$resolving, true)) {
-            static::$resolving[] = $this->id;
-            foreach (ApprovalDelegation::withoutGlobalScopes()->with('approver')->where('delegate_id', $this->id)->current()->get() as $d) {
-                $approver = $d->approver;
-                if (! $approver || ! $approver->is_active || $approver->isSuperAdmin()) {
-                    continue;
-                }
-                $keys = collect(config('approvals.workflows'))->filter(fn ($w, $k) => $d->covers($k))->flatMap(fn ($w) => $w['keys'])->all();
-                $held = collect($approver->accessGrants())->filter(fn ($g) => $g['role']->id !== null)->flatMap(fn ($g) => $g['role']->permissions ?? [])->all();
-                $keys = array_values(array_intersect($keys, $held));
-                if ($keys) {
-                    $grants[] = ['role' => new Role(['name' => 'Covering '.$approver->name, 'rank' => 10, 'is_active' => true, 'permissions' => $keys, 'scopes' => collect($keys)->mapWithKeys(fn ($k) => [explode('.', $k)[0] => $approver->scopeFor(explode('.', $k)[0])])->all()]), 'scope' => null, 'assignment' => null, 'as' => $approver];
-                }
-            }
-            array_pop(static::$resolving);
-        }
-
         return $this->accessGrants = $grants;
     }
 
@@ -124,7 +103,7 @@ class User extends Authenticatable
     /** @return Collection<int, Role> */
     public function activeRoles(): Collection
     {
-        return collect($this->accessGrants())->pluck('role')->filter(fn ($r) => $r->id !== null)->unique('id')->values();
+        return collect($this->accessGrants())->pluck('role')->unique('id')->values();
     }
 
     public function hasPermission(string $permission): bool
@@ -135,6 +114,32 @@ class User extends Authenticatable
         }
 
         return collect($this->accessGrants())->contains(fn ($g) => $g['role']->is_active !== false && in_array($permission, $g['role']->permissions ?? [], true));
+    }
+
+    /**
+     * May this person do an action of the catalogue ("leave_application.approve"), and for this employee when one is given?
+     * Every action is checked at its own scope, narrowed by the scope set when the role was assigned.
+     */
+    public function may(string $action, ?Employee $employee = null): bool
+    {
+        if ($this->isSuperAdmin()) {
+            return isset(Access::catalog()[$action]);
+        }
+        foreach ($this->accessGrants() as $g) {
+            $grant = $g['role']->is_active !== false ? $g['role']->configuration()['grants'][$action] ?? null : null;
+            if ($grant && ($employee === null || Access::covers($this->reach($grant, $g['assignment']), $employee))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return array{scope: string, as: User, custom: array, limit: ?array} */
+    private function reach(array $grant, ?UserRole $assignment): array
+    {
+        return ['scope' => $grant['scope'], 'as' => $this, 'custom' => $grant['custom'] ?? [],
+            'limit' => $assignment?->scope && $assignment->scope !== 'all' ? ['scope' => $assignment->scope, 'custom' => $assignment->scope_custom ?? []] : null];
     }
 
     /** Only a main role can be Super Admin; it is never given as an extra or temporary role. */
@@ -150,8 +155,8 @@ class User extends Authenticatable
     }
 
     /**
-     * How far this user reaches on a scoped branch: own, team, department or all. With several roles that open the
-     * branch, the widest reach wins. An assignment can set its own reach instead of the role's.
+     * How far this user reaches on a scoped branch. With several roles that open the branch, the widest reach wins;
+     * the scope set when a role was assigned only narrows it.
      */
     public function scopeFor(string $branch): string
     {
@@ -159,30 +164,22 @@ class User extends Authenticatable
             return 'all';
         }
 
-        return Access::widest(array_column($this->reaches($branch), 'scope'));
+        return Access::widest(array_map(fn ($r) => $r['limit'] ? $r['limit']['scope'] : $r['scope'], $this->reaches($branch)));
     }
 
     /**
-     * Every reach this user has on a branch, one per role that opens it (and holds $also, when given).
-     * 'as' is whose team or department it is about: the person covered for, when it comes from a delegation.
+     * Every reach this user has on a branch, one per action that opens it (or that opens $also, when given).
      *
-     * @return array<int, array{scope: string, as: User, custom: array<string, array>}>
+     * @return array<int, array{scope: string, as: User, custom: array<string, array>, limit: ?array}>
      */
     public function reaches(string $branch, ?string $also = null): array
     {
         if ($this->isSuperAdmin()) {
-            return [['scope' => 'all', 'as' => $this, 'custom' => []]];
+            return [['scope' => 'all', 'as' => $this, 'custom' => [], 'limit' => null]];
         }
-        $hasView = in_array('view', Access::branches()[$branch]['actions'] ?? [], true);
 
-        return collect($this->accessGrants())
-            ->filter(fn ($g) => $g['role']->is_active !== false
-                && (! $hasView || in_array($branch.'.view', $g['role']->permissions ?? [], true))
-                && ($also === null || in_array($also, $g['role']->permissions ?? [], true)))
-            ->flatMap(fn ($g) => isset($g['as'])
-                ? array_map(fn ($r) => ['as' => $r['as']->id === $g['as']->id ? $g['as'] : $r['as']] + $r, $g['as']->reaches($branch, $also))
-                : [['scope' => $g['scope'] ?? $g['role']->scopeFor($branch), 'as' => $this, 'custom' => $g['role']->custom_scope ?? []]])
-            ->values()->all();
+        return collect($this->accessGrants())->filter(fn ($g) => $g['role']->is_active !== false)
+            ->flatMap(fn ($g) => array_map(fn ($r) => $this->reach($r, $g['assignment']), $g['role']->reachOf($branch, $also)))->values()->all();
     }
 
     /** Every user in the company who holds $permission through any role in effect (Super Admins always qualify). */

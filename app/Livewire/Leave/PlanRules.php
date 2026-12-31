@@ -11,6 +11,12 @@ use Illuminate\Database\Eloquent\Model;
 /** LA-04: the entitlement and request controls of each leave type in a plan. */
 class PlanRules extends SetupPage
 {
+    protected string $branch = 'leave_plans';
+
+    protected ?string $process = 'leave_policy';
+
+    protected string $record = 'leave_rule';
+
     protected function model(): string
     {
         return LeaveRule::class;

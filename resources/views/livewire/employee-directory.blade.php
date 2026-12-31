@@ -235,7 +235,7 @@
                 <table class="w-full min-w-[68rem] text-sm">
                     <thead class="bg-slate-50 text-left">
                         <tr>
-                            <th class="th">Employee</th><th class="th">Employee ID</th><th class="th">Role</th><th class="th">Department</th>
+                            <th class="th">Employee</th><th class="th">Employee ID</th><th class="th">Position</th><th class="th">Department</th>
                             <th class="th">Contact Number</th><th class="th">Contact Email</th><th class="th">Status</th><th class="th text-right">Action</th>
                         </tr>
                     </thead>
@@ -300,9 +300,9 @@
                                                 @can('update', $employee)
                                                     <a href="{{ route('employees.edit', $employee) }}" wire:navigate tabindex="-1" class="block px-3 py-2 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" role="menuitem">Edit employee</a>
                                                 @endcan
-                                                @can('work_details.update')
+                                                @if (auth()->user()->can('work_details.update') && \App\Support\Access::reaches(auth()->user(), $employee, 'work_details', 'work_details.update'))
                                                     <a href="{{ route('employees.work', $employee) }}" wire:navigate tabindex="-1" class="block px-3 py-2 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" role="menuitem">Edit work details</a>
-                                                @endcan
+                                                @endif
                                                 @can('role_assignments.view')
                                                     <a href="{{ route('role-assignments', ['employee' => $employee->id]) }}" wire:navigate tabindex="-1" class="block px-3 py-2 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" role="menuitem">Role &amp; reporting</a>
                                                 @endcan
@@ -333,7 +333,7 @@
                     </tbody>
                 </table>
             </div>
-            <p class="flex items-center gap-1 border-t border-slate-100 px-4 py-2 text-xs text-slate-500 lg:hidden">
+            <p class="flex items-center gap-1 border-t border-slate-100 px-4 py-2 text-xs text-slate-500 lg:hidden scroll-hint">
                 <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M3 12h18"/></svg>
                 Scroll horizontally
             </p>

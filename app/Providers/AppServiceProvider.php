@@ -37,7 +37,6 @@ class AppServiceProvider extends ServiceProvider
             Gate::define($permission, fn (User $user) => $user->hasPermission($permission));
         }
         // Role requests and role changes are decided by a Super Admin only.
-        Gate::define('access.approve', fn (User $user) => $user->isSuperAdmin());
 
         // Livewire actions marked #[RequiresPermission(...)] are refused unless the user holds one of the keys,
         // so a role that may only view a page cannot post its buttons' actions either.

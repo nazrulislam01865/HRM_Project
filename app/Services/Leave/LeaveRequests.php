@@ -28,7 +28,7 @@ class LeaveRequests
      *
      * @return array{rule: ?LeaveRule, dates: array<int, string>, days: float, available: ?float, errors: array<int, string>}
      */
-    public function preview(Employee $employee, int $typeId, string $from, string $to, bool $half, bool $hasFile = false): array
+    public function preview(Employee $employee, int $typeId, string $from, string $to, bool $half, bool $hasFile = false, ?int $editing = null): array
     {
         $out = ['rule' => null, 'dates' => [], 'days' => 0.0, 'available' => null, 'errors' => []];
         $plan = $this->plans->planFor($employee);
@@ -76,7 +76,7 @@ class LeaveRequests
         if ($rule->type->evidence_after_days !== null && $days > $rule->type->evidence_after_days && ! $hasFile) {
             $e[] = "Attach evidence for more than {$rule->type->evidence_after_days} day(s).";
         }
-        $overlap = LeaveRequest::withoutGlobalScopes()->where('employee_id', $employee->id)->whereIn('status', LeaveRequest::ACTIVE)
+        $overlap = LeaveRequest::withoutGlobalScopes()->where('employee_id', $employee->id)->whereIn('status', LeaveRequest::ACTIVE)->when($editing, fn ($q) => $q->whereKeyNot($editing))
             ->whereDate('start_date', '<=', $end)->whereDate('end_date', '>=', $start)->get();
         // Two half days on one date add up to one day, so they are not an overlap.
         if ($overlap->isNotEmpty() && ! ($half && $overlap->count() === 1 && $overlap->first()->half_day)) {
@@ -84,6 +84,8 @@ class LeaveRequests
         }
         if ($rule->annual_days !== null) {
             $out['available'] = $this->ledger->balance($employee->id, $typeId, $start->year)['available'];
+            // The days an edited request holds are free again once it is replaced.
+            $out['available'] += (float) LeaveRequest::withoutGlobalScopes()->whereKey($editing)->where(['employee_id' => $employee->id, 'leave_type_id' => $typeId, 'status' => 'pending'])->whereYear('start_date', $start->year)->value('days');
             if ($days > $out['available']) {
                 $e[] = "Not enough balance: {$out['available']} day(s) available.";
             }
@@ -92,10 +94,38 @@ class LeaveRequests
         return $out;
     }
 
-    /** @param array{type: int, from: string, to: string, half: bool, reason: string, path: ?string, file: ?string} $data */
-    public function submit(Employee $employee, array $data): LeaveRequest
+    /** Keep an application for later. It holds no days and nobody is asked yet. */
+    public function draft(Employee $employee, array $data, ?LeaveRequest $draft = null): LeaveRequest
     {
-        return DB::transaction(function () use ($employee, $data) {
+        $rule = $this->plans->planFor($employee)?->rules()->where('leave_type_id', $data['type'])->first();
+        if (! $rule) {
+            throw ValidationException::withMessages(['form' => 'This leave type is not part of your leave plan.']);
+        }
+        $draft ??= new LeaveRequest(['company_id' => $employee->company_id, 'employee_id' => $employee->id, 'status' => 'draft']);
+        $draft->fill(['leave_type_id' => $data['type'], 'leave_plan_id' => $rule->leave_plan_id, 'start_date' => $data['from'], 'end_date' => $data['to'], 'half_day' => $data['half'],
+            'days' => 0, 'charged_dates' => [], 'reason' => $data['reason']] + ($data['path'] ? ['attachment_path' => $data['path'], 'attachment_name' => $data['file']] : []))->save();
+
+        return $draft;
+    }
+
+    /**
+     * $from: the draft this was, the waiting request it edits, or the rejected one it follows.
+     *
+     * @param  array{type: int, from: string, to: string, half: bool, reason: string, path: ?string, file: ?string}  $data
+     */
+    public function submit(Employee $employee, array $data, ?LeaveRequest $from = null): LeaveRequest
+    {
+        return DB::transaction(function () use ($employee, $data, $from) {
+            if ($from) {
+                $from = $this->locked($from->id);
+                abort_unless($from->employee_id === $employee->id && in_array($from->status, ['draft', 'pending', 'rejected'], true), 409, 'This request can no longer be changed.');
+                $data = $data['path'] ? $data : ['path' => $from->attachment_path, 'file' => $from->attachment_name] + $data;
+                if ($from->status === 'pending') {
+                    $this->withdraw($from, 'Replaced by an edited request');
+                } elseif ($from->status === 'draft') {
+                    $from->delete();
+                }
+            }
             // One submission per employee at a time, so two cannot spend the same days.
             Employee::withoutGlobalScopes()->whereKey($employee->id)->lockForUpdate()->first();
             $this->periods->guard($employee->company_id, Carbon::parse($data['from']), Carbon::parse($data['to']));
@@ -107,12 +137,10 @@ class LeaveRequests
                 'company_id' => $employee->company_id, 'employee_id' => $employee->id, 'leave_type_id' => $data['type'], 'leave_plan_id' => $p['rule']->leave_plan_id,
                 'start_date' => $data['from'], 'end_date' => $data['to'], 'half_day' => $data['half'], 'days' => $p['days'], 'charged_dates' => $p['dates'],
                 'reason' => $data['reason'], 'attachment_path' => $data['path'], 'attachment_name' => $data['file'], 'status' => 'pending', 'waiting_since' => now(),
+                'replaces_id' => $from?->exists ? $from->id : null,
             ]);
             $this->post($request, 'reserve', $p['days']);
             $assignment = $this->routing->assign('leave_requests', $request->id, $employee);
-            if (! $assignment) {
-                throw ValidationException::withMessages(['form' => 'Nobody can approve this request yet. Ask HR to set your reporting manager.']);
-            }
             $this->log('Leave requested', $request);
             if ($assignment->status === 'approved') {
                 $this->decide($request->id, true, '', null);
@@ -122,14 +150,26 @@ class LeaveRequests
         });
     }
 
-    public function withdraw(LeaveRequest $request): void
+    /** The employee takes a cancellation back before it is decided: the leave stays approved. */
+    public function keep(LeaveRequest $request, string $note): void
     {
-        DB::transaction(function () use ($request) {
+        DB::transaction(function () use ($request, $note) {
+            $request = $this->locked($request->id);
+            abort_unless($request->status === 'cancel_pending', 409, 'This was already decided.');
+            $request->update(['status' => 'approved']);
+            $this->routing->settle('leave_requests', $request->id, 'withdrawn', auth()->user(), $note);
+            $this->log('Leave cancellation withdrawn', $request);
+        });
+    }
+
+    public function withdraw(LeaveRequest $request, string $note = ''): void
+    {
+        DB::transaction(function () use ($request, $note) {
             $request = $this->locked($request->id);
             abort_unless($request->status === 'pending', 409, 'Only a pending request can be withdrawn.');
             $request->update(['status' => 'withdrawn']);
             $this->post($request, 'release', -$request->days);
-            $this->routing->settle('leave_requests', $request->id, 'withdrawn', auth()->user());
+            $this->routing->settle('leave_requests', $request->id, 'withdrawn', auth()->user(), $note);
             $this->log('Leave withdrawn', $request);
         });
     }
@@ -143,7 +183,6 @@ class LeaveRequests
             abort_if($rule && ! $rule->cancellable, 409, 'This leave type cannot be cancelled after approval.');
             $request->update(['status' => 'cancel_pending', 'waiting_since' => now()]);
             $assignment = $this->routing->assign('leave_requests', $request->id, $request->employee);
-            abort_unless($assignment !== null, 409, 'Nobody can approve this yet.');
             $this->log('Leave cancellation requested', $request);
             if ($assignment->status === 'approved') {
                 $this->decide($request->id, true, '', null);
@@ -153,18 +192,18 @@ class LeaveRequests
 
     /**
      * Decide the current step. The leave itself is decided at the last step, or at any step that rejects it.
-     * Without $by the workflow needs no approval; $final is an override that skips the steps left.
+     * Without $by the process needs no approval; $override approves this level in place of its approver.
      */
-    public function decide(int $id, bool $approve, string $note, ?User $by, bool $final = false): void
+    public function decide(int $id, bool $approve, string $note, ?User $by, bool $override = false): void
     {
-        DB::transaction(function () use ($id, $approve, $note, $by, $final) {
+        DB::transaction(function () use ($id, $approve, $note, $by, $override) {
             $request = $this->locked($id);
             abort_unless(in_array($request->status, ['pending', 'cancel_pending'], true), 409, 'This request was already decided.');
             abort_if($by && $request->employee->user_id === $by->id, 403, 'Nobody decides their own request.');
             if ($by) {
-                $this->routing->authorize('leave_requests', $id, $by, $final);
+                $this->routing->authorize('leave_requests', $id, $by, $override, $approve);
             }
-            if ($approve && $this->routing->advance('leave_requests', $id, $by, $note, $final)) {
+            if ($approve && $this->routing->advance('leave_requests', $id, $by, $note, $override)) {
                 return;
             }
             $cancel = $request->status === 'cancel_pending';
@@ -252,7 +291,7 @@ class LeaveRequests
         }
         if (! $cancel && ! $user->isSuperAdmin() && $user->can('leave_requests.approve')
             && ! $rules->contains(fn ($d) => ($d->sync_leave && ! $request->half_day) || ($d->ends_on?->gte($request->end_date) && $d->starts_on->lte($request->start_date)))) {
-            Notify::user($user->id, 'Arrange cover for your approvals', "You are away $when and have no delegate. Ask HR to set one.", route('notifications'));
+            Notify::user($user->id, 'Arrange cover for your approvals', "You are away $when and have no delegate. Choose who decides for you.", route('delegations', ['from' => 'approvals']));
         }
     }
 

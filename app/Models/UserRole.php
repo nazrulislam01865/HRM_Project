@@ -20,12 +20,12 @@ class UserRole extends Model
     public const STATUSES = ['pending' => 'Waiting for approval', 'active' => 'Active', 'applied' => 'Applied', 'rejected' => 'Rejected',
         'withdrawn' => 'Withdrawn', 'revoked' => 'Removed', 'expired' => 'Ended'];
 
-    protected $fillable = ['company_id', 'user_id', 'role_id', 'kind', 'status', 'starts_on', 'ends_on', 'scope', 'department_id', 'reason',
+    protected $fillable = ['company_id', 'user_id', 'role_id', 'kind', 'status', 'starts_on', 'ends_on', 'scope', 'scope_custom', 'department_id', 'reason',
         'requested_by', 'decided_by', 'decided_at', 'decision_note', 'compensating', 'warned_week_at', 'warned_day_at'];
 
     protected function casts(): array
     {
-        return ['starts_on' => 'date', 'ends_on' => 'date', 'decided_at' => 'datetime', 'compensating' => 'boolean',
+        return ['starts_on' => 'date', 'ends_on' => 'date', 'decided_at' => 'datetime', 'compensating' => 'boolean', 'scope_custom' => 'array',
             'warned_week_at' => 'datetime', 'warned_day_at' => 'datetime'];
     }
 

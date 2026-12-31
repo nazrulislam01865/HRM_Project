@@ -26,7 +26,10 @@
             <p class="mt-3 text-sm text-slate-600">Closing first counts missing days and checks the attendance rules once more. New proposals have to be decided too.</p>
         </section>
         <section class="card p-5"><h2 class="mb-3 font-semibold text-slate-900">{{ $closed ? 'Reopen this month' : 'Close this month' }}</h2>
-            @if (auth()->user()->can($closed ? 'attendance_closing.override' : 'attendance_closing.update'))
+            @error('process')<p class="error mb-3">{{ $message }}</p>@enderror
+            @if ($asked)
+                <p class="text-sm text-slate-700">Sent for approval by {{ $asked->requester?->name }} on {{ $asked->created_at->format('d M Y') }}. The month closes once it is approved.</p>
+            @elseif (auth()->user()->can($closed ? 'attendance_closing.override' : 'attendance_closing.update'))
                 <label class="label" for="note">{{ $closed ? 'Reason' : 'Closing note' }}</label>
                 <textarea id="note" rows="3" wire:model="note" class="input"></textarea>
                 @error('note')<p class="error">{{ $message }}</p>@enderror
@@ -34,7 +37,7 @@
                     @if ($closed)
                         <button type="button" class="btn" wire:click="reopen" wire:confirm="Reopen this month? Payroll needs a new file afterwards." wire:loading.attr="disabled">Reopen</button>
                     @else
-                        <button type="button" class="btn-primary" wire:click="lock" wire:confirm="Close this month? Nobody can change its attendance afterwards." wire:loading.attr="disabled" @disabled(! $over)>Close month</button>
+                        <button type="button" class="btn-primary" wire:click="lock" wire:confirm="Submit this month for closing? Once approved, nobody can change its attendance." wire:loading.attr="disabled" @disabled(! $over)>Submit closing</button>
                     @endif
                 </div>
             @else

@@ -30,7 +30,7 @@ class Calendar extends Component
     {
         $start = $this->start();
         $end = $start->copy()->endOfMonth();
-        $people = Access::limit(Employee::query(), auth()->user(), 'leave_requests')->pluck('id');
+        $people = Access::limit(Employee::query(), auth()->user(), 'leave_calendar')->pluck('id');
         $requests = LeaveRequest::with('employee', 'type')->whereIn('employee_id', $people)->whereIn('status', LeaveRequest::ACTIVE)
             ->whereDate('start_date', '<=', $end)->whereDate('end_date', '>=', $start)->get();
         $days = [];
@@ -44,7 +44,7 @@ class Calendar extends Component
             'start' => $start, 'days' => $days,
             'holidays' => Holiday::where('is_published', true)->whereDate('date', '>=', $start)->whereDate('date', '<=', $end)->get()->groupBy(fn ($h) => $h->date->toDateString()),
             // A leave type can say something about health, so only HR sees it here.
-            'showType' => auth()->user()->can('leave_setup.update'),
+            'showType' => auth()->user()->can('leave_types.update'),
         ]);
     }
 }

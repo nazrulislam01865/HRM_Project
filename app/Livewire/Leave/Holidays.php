@@ -10,6 +10,8 @@ use Illuminate\Database\Eloquent\Model;
 /** LA-02: holidays. Only published ones are left out of leave and of the approval clock. */
 class Holidays extends SetupPage
 {
+    protected string $branch = 'holidays';
+
     protected function model(): string
     {
         return Holiday::class;

@@ -4,6 +4,7 @@ namespace App\Livewire\Attendance;
 
 use App\Services\Attendance\Closing;
 use App\Services\Attendance\Periods;
+use App\Services\ProcessRequests;
 use App\Support\RequiresPermission;
 use Carbon\Carbon;
 use Livewire\Component;
@@ -30,9 +31,11 @@ class MonthlyClosing extends Component
     #[RequiresPermission('attendance_closing.update')]
     public function lock(Closing $closing): void
     {
-        $closing->lock(auth()->user()->company_id, $this->start(), $this->reason(), auth()->user());
+        $note = $this->reason();
+        $closing->ensureReady(auth()->user()->company_id, $this->start());
+        $request = app(ProcessRequests::class)->submit('closing', 'Close '.$this->start()->format('F Y'), null, ['note' => $note], $this->start()->toDateString());
         $this->note = '';
-        session()->flash('status', 'The month is closed. It can be exported for payroll now.');
+        session()->flash('status', $request->status === 'approved' ? 'The month is closed. It can be exported for payroll now.' : 'Sent for approval. The month closes once it is approved.');
     }
 
     #[RequiresPermission('attendance_closing.override')]
@@ -49,7 +52,7 @@ class MonthlyClosing extends Component
         [$company, $start] = [auth()->user()->company_id, $this->start()];
 
         return view('livewire.attendance.closing', [
-            'start' => $start, 'closed' => app(Periods::class)->isClosed($company, $start), 'over' => $closing->isOver($start),
+            'start' => $start, 'asked' => app(ProcessRequests::class)->waiting('closing', $start->toDateString()), 'closed' => app(Periods::class)->isClosed($company, $start), 'over' => $closing->isOver($start),
             'waiting' => $closing->waiting($company, $start), 'overview' => $closing->overview($company, $start), 'history' => $closing->history($company, $start),
         ]);
     }

@@ -77,7 +77,7 @@
                         </tbody>
                     </table>
                 </div>
-                <p class="mt-2 text-xs text-slate-500">↔ Scroll horizontally</p>
+                <p class="scroll-hint mt-2 text-xs text-slate-500">↔ Scroll horizontally</p>
             @endif
         </section>
 
@@ -106,7 +106,7 @@
                         </tbody>
                     </table>
                 </div>
-                <p class="mt-2 text-xs text-slate-500">↔ Scroll horizontally</p>
+                <p class="scroll-hint mt-2 text-xs text-slate-500">↔ Scroll horizontally</p>
             @endif
         </section>
 

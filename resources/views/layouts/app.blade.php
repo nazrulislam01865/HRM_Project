@@ -23,9 +23,7 @@
         \App\Support\NotificationSync::reconcile($user);
         $unread = $user->unreadNotifications()->count();
         // Items waiting for this person's decision, shown as a badge on My approvals.
-        $waitingApprovals = app(\App\Services\ApprovalRouting::class)->waitingFor($user)->count()
-            + ($user->isSuperAdmin() ? \App\Models\UserRole::where('status', 'pending')->where('requested_by', '!=', $user->id)->where('user_id', '!=', $user->id)->count()
-                + \App\Models\RoleChange::where('status', 'pending')->where('requested_by', '!=', $user->id)->count() : 0);
+        $waitingApprovals = app(\App\Services\ApprovalRouting::class)->waitingFor($user)->count();
         // Sidebar state lives in plain cookies so the first paint already matches it (no jump on page change).
         $navCollapsed = ($_COOKIE['nav_collapsed'] ?? '') === '1';
         $myEmployee = \App\Models\Employee::where('user_id', $user->id)->first();
@@ -40,8 +38,8 @@
         $groups = [
             ['label' => 'Workspace', 'icon' => 'home', 'items' => [
                 ['Role dashboard', 'dashboard', ''],
-                ['My approvals', 'approvals', ''],
-                ['My requests', 'my-requests', ''],
+                ['My Approvals', 'approvals', '', 'also' => ['delegations']],
+                ['My Requests', 'my-requests', ''],
                 ['Notifications', 'notifications', ''],
                 ['My profile', 'my-profile', ''],
                 ['Account and security', 'account', ''],
@@ -68,15 +66,15 @@
             ['label' => 'Leave', 'icon' => 'home', 'items' => [
                 ['My leave', 'leave.mine', 'my_leave.view'],
                 ['Team leave requests', 'leave.requests', 'leave_requests.view'],
-                ['Team leave calendar', 'leave.calendar', 'leave_requests.view'],
+                ['Team leave calendar', 'leave.calendar', 'leave_calendar.view'],
                 ['Leave balances', 'leave.balances', 'leave_balances.view'],
                 ['Balance adjustments', 'leave.adjustments', 'balance_adjustments.view'],
-                ['Leave types', 'leave.types', 'leave_setup.view', 'Setup'],
-                ['Holiday calendar', 'leave.holidays', 'leave_setup.view', 'Setup'],
-                ['Work schedules', 'leave.schedules', 'leave_setup.view', 'Setup'],
-                ['Leave plans', 'leave.plans', 'leave_setup.view', 'Setup'],
-                ['Plan rules', 'leave.plan-rules', 'leave_setup.view', 'Setup'],
-                ['Assignment rules', 'leave.assignment', 'leave_setup.view', 'Setup'],
+                ['Leave types', 'leave.types', 'leave_types.view', 'Setup'],
+                ['Holiday calendar', 'leave.holidays', 'holidays.view', 'Setup'],
+                ['Work schedules', 'leave.schedules', 'work_schedules.view', 'Setup'],
+                ['Leave plans', 'leave.plans', 'leave_plans.view', 'Setup'],
+                ['Plan rules', 'leave.plan-rules', 'leave_plans.view', 'Setup'],
+                ['Assignment rules', 'leave.assignment', 'leave_assignment.view', 'Setup'],
             ]],
             ['label' => 'Attendance', 'icon' => 'users', 'items' => [
                 ['Check in and out', 'attendance.today', 'my_attendance.view'],
@@ -88,17 +86,17 @@
                 ['Violations and adjustments', 'attendance.violations', 'attendance_violations.view', 'Month end'],
                 ['Monthly closing', 'attendance.closing', 'attendance_closing.view', 'Month end'],
                 ['Payroll handoff', 'attendance.payroll', 'payroll_handoff.view', 'Month end'],
-                ['Leave and attendance reports', 'attendance.reports', 'attendance_records.view', 'Month end'],
+                ['Leave and attendance reports', 'attendance.reports', 'attendance_reports.view', 'Month end'],
                 ['Import terminal punches', 'attendance.import', 'attendance_imports.view', 'Setup'],
-                ['Attendance policies', 'attendance.policies', 'attendance_setup.view', 'Setup'],
-                ['Attendance assignment', 'attendance.assignment', 'attendance_setup.view', 'Setup'],
-                ['Attendance locations', 'attendance.locations', 'attendance_setup.view', 'Setup'],
-                ['Attendance terminals', 'attendance.terminals', 'attendance_setup.view', 'Setup'],
-                ['Terminal IDs', 'attendance.terminal-ids', 'attendance_setup.view', 'Setup'],
+                ['Attendance policies', 'attendance.policies', 'attendance_policies.view', 'Setup'],
+                ['Attendance assignment', 'attendance.assignment', 'attendance_assignment.view', 'Setup'],
+                ['Attendance locations', 'attendance.locations', 'attendance_locations.view', 'Setup'],
+                ['Attendance terminals', 'attendance.terminals', 'attendance_devices.view', 'Setup'],
+                ['Terminal IDs', 'attendance.terminal-ids', 'attendance_devices.view', 'Setup'],
             ]],
             ['label' => 'Master Data Setup', 'icon' => 'data', 'items' => [
                 ['Departments & positions', 'master-data', 'org_structure.view'],
-                ['Department heads (HOD)', 'departments', 'org_structure.view'],
+                ['Department heads (HOD)', 'departments', 'department_heads.view'],
                 ['Grades master', 'grades', 'grades.view'],
                 // A 4th value puts the item under a labelled section inside the group.
                 ['Role, grade & reporting', 'role-assignments', 'role_assignments.view', 'Onboarding & profile'],
@@ -108,21 +106,18 @@
                 ['Document requirements', 'document-requirements', 'document_requirements.view', 'Document'],
                 ['Category / Type', 'document-types', 'document_types.view', 'Document'],
             ]],
-            ['label' => 'Approval Workflows', 'icon' => 'shield', 'items' => [
-                ['Approval monitoring', 'approval-monitoring', 'approval_monitoring.view'],
-                ['Approval workflows', 'approval-rules', 'approval_rules.view'],
-                ['Approval delegation', 'delegations', 'delegations.view'],
-                ['SLA & escalation', 'sla', 'sla.view'],
+            ['label' => 'Access & Approval', 'icon' => 'shield', 'items' => [
+                ['Overview', 'access-overview', 'roles.view', 'also' => ['access-preview']],
+                ['Employee Access', 'users', 'users.view'],
+                ['Roles & Permissions', 'roles', 'roles.view', 'also' => ['roles.permissions']],
+                ['Approval Workflows', 'approval-rules', 'approval_rules.view', 'also' => ['approval-rules.edit']],
+                ['Approval Monitoring', 'approval-monitoring', 'approval_monitoring.view'],
+                ['Audit & History', 'audit', 'audit.view'],
             ]],
             ['label' => 'Reporting & Admin', 'icon' => 'shield', 'items' => [
                 ['Reports', 'reports', 'reports.view'],
                 ['Import preview and results', 'imports', 'imports.create'],
                 ['Company settings', 'company', 'company.view'],
-                ['User role assignment', 'users', 'users.view'],
-                ['Role management', 'roles', 'roles.view', 'also' => ['roles.permissions']],
-                ['Access approvals', 'access-approvals', 'access.approve'],
-                ['Access preview', 'access-preview', 'roles.view'],
-                ['Audit log', 'audit', 'audit.view'],
                 ['Sent emails', 'sent-emails', 'sent_emails.view'],
                 ['Translations', 'translation-engine.index', 'translations.update'],
             ]],
@@ -248,7 +243,7 @@
                     @endif
                     <div data-nav-label class="min-w-0 flex-1">
                         <p class="truncate text-[13px] font-medium text-white">{{ $user->name }}</p>
-                        <p class="truncate text-xs text-slate-400">{{ $user->role?->name ?? \App\Support\Ui::t('header', 'No role') }}</p>
+                        <p class="truncate text-xs text-slate-400">{{ $user->activeRoles()->pluck('name')->implode(', ') ?: \App\Support\Ui::t('header', 'No role') }}</p>
                     </div>
                     <form method="POST" action="{{ route('logout') }}" data-nav-label>@csrf
                         <button class="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white" aria-label="{{ \App\Support\Ui::t('header', 'Sign out') }}" title="{{ \App\Support\Ui::t('header', 'Sign out') }}">
@@ -291,7 +286,7 @@
                         @endif
                     </button>
                     <div x-show="menu" x-cloak @click.outside="menu = false" class="absolute right-0 top-11 z-10 w-48 rounded-lg border border-slate-200 bg-white p-2 text-sm shadow-lg">
-                        <p class="px-2 py-1 text-xs text-slate-500">{{ $user->role?->name ?? \App\Support\Ui::t('header', 'No role') }}</p>
+                        <p class="px-2 py-1 text-xs text-slate-500">{{ $user->activeRoles()->pluck('name')->implode(', ') ?: \App\Support\Ui::t('header', 'No role') }}</p>
                         <a href="{{ route('my-profile') }}" wire:navigate class="block rounded px-2 py-1.5 hover:bg-slate-100">{{ \App\Support\Ui::t('header', 'Profile') }}</a>
                         <a href="{{ route('account') }}" wire:navigate class="block rounded px-2 py-1.5 hover:bg-slate-100">{{ \App\Support\Ui::t('header', 'Change password') }}</a>
                         <form method="POST" action="{{ route('logout') }}">@csrf

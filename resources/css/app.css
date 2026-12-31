@@ -89,22 +89,26 @@
 }
 
 /* table-stack: each row of a table becomes a card when stack-tables.js finds no room for the table (always on phones).
-   The first column is the card's heading, every other cell is one line with its column name (data-label) on the left, and
-   buttons sit at the bottom. Kept outside the layers so that width and alignment classes written for the table cannot
-   break the card. */
+   The first column is the card's heading, the other cells sit side by side, each below its column name (data-label),
+   and buttons sit at the bottom right. Kept outside the layers so that width and alignment classes written for the
+   table cannot break the card. */
 .table-stack.is-stacked thead, .table-stack.is-stacked colgroup { display: none; }
 .table-stack.is-stacked, .table-stack.is-stacked tbody { display: block; width: 100%; min-width: 0 !important; }
-.table-stack.is-stacked tr { display: block; padding: .875rem 1rem; }
+.table-stack.is-stacked tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); column-gap: 1rem; row-gap: .5rem; padding: .875rem 1rem; }
 .table-stack.is-stacked caption { @apply sr-only; }
-.table-stack.is-stacked tbody td, .table-stack.is-stacked tbody th { display: block; width: auto; min-width: 0; max-width: none; padding: .1875rem 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
-/* A table inside the cell: the name is one column, and everything in the cell stays together in the other. */
-.table-stack.is-stacked tbody td[data-label]:not(.stack-title, .stack-actions) { display: table; width: 100%; table-layout: fixed; }
-.table-stack.is-stacked tbody td[data-label]:not(.stack-title, .stack-actions)::before { content: attr(data-label); display: table-cell; width: 7.5rem; padding-right: .75rem; vertical-align: top; @apply text-xs font-medium uppercase leading-5 tracking-wide text-slate-500; }
+.table-stack.is-stacked tbody td, .table-stack.is-stacked tbody th { display: block; width: auto; min-width: 0; max-width: none; padding: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.table-stack.is-stacked tbody td[data-label]:not(.stack-title, .stack-actions)::before { content: attr(data-label); display: block; @apply text-xs font-medium uppercase leading-5 tracking-wide text-slate-500; }
 .table-stack.is-stacked tbody td[data-label] > * { max-width: 100%; white-space: normal; }
-.table-stack.is-stacked tbody td.stack-title { padding-bottom: .375rem; font-weight: 600; }
-.table-stack.is-stacked tbody td.stack-actions { padding-top: .5rem; text-align: left; }
-.table-stack.is-stacked tbody td.stack-actions > * { flex-wrap: wrap; justify-content: flex-start; }
+/* The heading, buttons, messages, fields to fill in and tables inside a cell need the whole row. */
+.table-stack.is-stacked tbody td.stack-title, .table-stack.is-stacked tbody td.stack-actions, .table-stack.is-stacked tbody td[colspan],
+.table-stack.is-stacked tbody td:has(input:not([type=checkbox], [type=radio]), select, textarea, table) { grid-column: 1 / -1; }
+.table-stack.is-stacked tbody td.stack-title { font-weight: 600; }
+.table-stack.is-stacked tbody td.stack-actions { text-align: right; }
+.table-stack.is-stacked tbody td.stack-actions > * { flex-wrap: wrap; justify-content: flex-end; }
 .table-stack.is-stacked tbody td.stack-blank, .table-stack.is-stacked tbody td:empty, .table-stack.is-stacked tbody td.hidden { display: none !important; }
+
+/* Cards do not scroll sideways, so the hint to do so goes away with the table. */
+div:has(> .table-stack.is-stacked) ~ .scroll-hint { display: none; }
 
 /* Collapsed sidebar: driven by a server-rendered attribute so the first paint is already right. */
 @media (min-width: 48rem) {

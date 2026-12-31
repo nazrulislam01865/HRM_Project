@@ -11,6 +11,7 @@ use App\Models\Position;
 use App\Models\ProfileChangeRequest;
 use App\Models\Role;
 use App\Models\User;
+use App\Models\UserRole;
 use App\Models\WfhRequest;
 use App\Services\ApprovalRouting;
 use App\Services\Attendance\Corrections;
@@ -100,6 +101,9 @@ class ReviewExamples extends Command
     {
         $role = Role::withoutGlobalScopes()->where('company_id', $companyId)->where('slug', $slug)->firstOrFail();
         $user = User::create(['name' => $name, 'email' => $email, 'password' => $password, 'company_id' => $companyId, 'role_id' => $role->id]);
+        // Their own leave, attendance and profile come from the Employee role.
+        UserRole::create(['company_id' => $companyId, 'user_id' => $user->id, 'role_id' => Role::withoutGlobalScopes()->where('company_id', $companyId)->where('slug', 'employee')->value('id'),
+            'kind' => 'permanent', 'status' => 'active', 'starts_on' => today(), 'reason' => 'Review login']);
         $department = $like?->department_id ?? Department::withoutGlobalScopes()->firstOrCreate(['company_id' => $companyId, 'name' => 'Review'])->id;
         Employee::withoutGlobalScopes()->create([
             'company_id' => $companyId, 'employee_code' => Employee::nextCode($companyId), 'display_name' => $name, 'work_email' => $email,
@@ -145,7 +149,7 @@ class ReviewExamples extends Command
         $this->sample('Work from home request', $pending(WfhRequest::class), $employee, fn () => app(WfhRequests::class)
             ->submit($employee, ['from' => $later, 'to' => $later, 'reason' => 'Sample: internet installation at home']));
         $this->sample('Attendance correction', $pending(AttendanceCorrection::class), $employee, fn () => app(Corrections::class)
-            ->submit($employee, ['date' => $this->workingDay($employee, -1), 'type' => 'device_failure', 'in' => '09:00', 'out' => '18:00', 'reason' => 'Sample: the card reader did not work']));
+            ->submit($employee, ['date' => $this->workingDay($employee, -1), 'type' => 'device', 'in' => '09:00', 'out' => '18:00', 'reason' => 'Sample: the card reader did not work']));
         $this->sample('Profile correction', $pending(ProfileChangeRequest::class), $employee, function () use ($employee) {
             $request = ProfileChangeRequest::withoutGlobalScopes()->create([
                 'company_id' => $employee->company_id, 'employee_id' => $employee->id, 'reason' => 'Sample: I moved to a new address.',

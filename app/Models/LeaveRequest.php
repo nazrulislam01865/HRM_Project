@@ -15,7 +15,7 @@ class LeaveRequest extends Model
 
     public const ACTIVE = ['pending', 'approved', 'cancel_pending'];
 
-    public const STATUSES = ['pending' => 'Pending', 'approved' => 'Approved', 'rejected' => 'Rejected', 'withdrawn' => 'Withdrawn', 'cancel_pending' => 'Cancellation pending', 'cancelled' => 'Cancelled'];
+    public const STATUSES = ['pending' => 'Pending', 'approved' => 'Approved', 'rejected' => 'Rejected', 'withdrawn' => 'Withdrawn', 'cancel_pending' => 'Cancellation pending', 'cancelled' => 'Cancelled', 'draft' => 'Draft'];
 
     protected function casts(): array
     {

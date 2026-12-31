@@ -14,6 +14,8 @@ use Illuminate\Database\Eloquent\Model;
 /** LA-05: which employees get which plan. */
 class AssignmentRules extends SetupPage
 {
+    protected string $branch = 'leave_assignment';
+
     public ?int $testId = null;
 
     protected function extra(): array

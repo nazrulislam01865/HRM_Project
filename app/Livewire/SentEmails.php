@@ -19,6 +19,8 @@ class SentEmails extends Component
         return view('livewire.sent-emails', [
             'emails' => SentEmail::latest('sent_at')->latest('id')->limit(100)->get(),
             'opened' => $this->openId ? SentEmail::find($this->openId) : null,
+            // The text of an invitation holds a temporary password.
+            'showsText' => auth()->user()->isSuperAdmin(),
             'mailer' => config('mail.default'),
         ]);
     }

@@ -25,7 +25,7 @@
                     <div class="mt-3 flex flex-wrap items-start gap-2">
                         <button type="button" class="btn-primary" wire:click="decide({{ $r->id }}, true)" wire:confirm="Approve this request?">Approve</button>
                         <div class="min-w-[14rem] flex-1">
-                            <input type="text" class="input" wire:model="note.{{ $r->id }}" placeholder="Reason, if you reject" aria-label="Decision note">
+                            <input type="text" class="input" wire:model="note.{{ $r->id }}" placeholder="Reason (required)" aria-label="Decision note">
                             @error("note.{$r->id}")<p class="error">{{ $message }}</p>@enderror
                         </div>
                         <button type="button" class="btn" wire:click="decide({{ $r->id }}, false)">Reject</button>

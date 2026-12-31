@@ -1,0 +1,2 @@
+<span @class(['badge', 'bg-amber-100 text-amber-800' => $state === 'pending', 'bg-red-100 text-red-800' => in_array($state, ['overdue', 'blocked', 'rejected']), 'bg-violet-100 text-violet-800' => $state === 'clarification',
+    'bg-emerald-100 text-emerald-800' => $state === 'approved', 'bg-slate-200 text-slate-700' => in_array($state, ['withdrawn', 'draft', 'cancelled'])])>{{ \App\Services\SlaEngine::STATES[$state] ?? ucfirst($state) }}</span>

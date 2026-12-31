@@ -12,9 +12,12 @@ class EmployeeAssignment extends Model
 
     public const ACTIONS = ['onboarding' => 'Onboarding', 'promotion' => 'Promotion', 'transfer' => 'Transfer'];
 
+    /** Changes made from Employee Access; they can be planned for a later day. */
+    public const LIFECYCLE = ['transfer' => 'Department transfer', 'promotion' => 'Promotion', 'manager' => 'Manager change', 'termination' => 'Termination', 'rejoin' => 'Rejoin'];
+
     protected $fillable = [
         'company_id', 'employee_id', 'action_type', 'effective_date', 'department_id', 'position_id',
-        'grade_id', 'manager_id', 'before', 'after', 'remarks', 'created_by',
+        'grade_id', 'manager_id', 'before', 'after', 'remarks', 'created_by', 'office_city', 'status',
     ];
 
     protected function casts(): array

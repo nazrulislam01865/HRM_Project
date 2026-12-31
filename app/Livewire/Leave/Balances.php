@@ -55,7 +55,7 @@ class Balances extends Component
         return $employee;
     }
 
-    #[RequiresPermission('leave_setup.publish')]
+    #[RequiresPermission('leave_plans.publish')]
     public function override(): void
     {
         $employee = $this->selected();

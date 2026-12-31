@@ -63,7 +63,10 @@ return new class extends Migration
         $this->updateRoles();
         Company::query()->pluck('id')->each(fn (int $id) => Role::ensureDefaults($id));
 
-        // Requests that nobody received yet (see 2026_12_24_100000) are routed now that the columns exist.
+        // Requests that nobody received yet (see 2026_12_24_100000) are routed once every column exists (2026_12_31_120000 on a new install).
+        if (! Schema::hasColumn('approval_assignments', 'process')) {
+            return;
+        }
         $routed = ApprovalAssignment::withoutGlobalScopes()->where('workflow', 'profile_changes')->pluck('subject_id');
         foreach (ProfileChangeRequest::withoutGlobalScopes()->where('status', 'pending')->whereNotIn('id', $routed)->get() as $request) {
             if ($employee = Employee::withoutGlobalScopes()->find($request->employee_id)) {
@@ -78,7 +81,7 @@ return new class extends Migration
             // A role this release adds, left by an earlier run: it gets its shipped settings, not those of an old role.
             if (in_array($role->slug, self::NEW_ROLES, true)) {
                 $shipped = config('access.roles')[$role->slug];
-                DB::table('roles')->where('id', $role->id)->update(['permissions' => json_encode(Access::normalize($shipped['permissions'])), 'scopes' => isset($shipped['scopes']) ? json_encode($shipped['scopes']) : null]);
+                DB::table('roles')->where('id', $role->id)->update(['permissions' => json_encode(Access::normalize($shipped['permissions'] ?? [])), 'scopes' => isset($shipped['scopes']) ? json_encode($shipped['scopes']) : null]);
 
                 continue;
             }

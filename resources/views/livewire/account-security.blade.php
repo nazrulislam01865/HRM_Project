@@ -6,7 +6,7 @@
             <dl class="divide-y divide-slate-100 text-sm">
                 <div class="flex justify-between py-2"><dt class="text-slate-500">Display name</dt><dd>{{ auth()->user()->name }}</dd></div>
                 <div class="flex justify-between py-2"><dt class="text-slate-500">Email</dt><dd>{{ auth()->user()->email }}</dd></div>
-                <div class="flex justify-between py-2"><dt class="text-slate-500">Role</dt><dd>{{ auth()->user()->role?->name ?? 'None' }}</dd></div>
+                <div class="flex justify-between py-2"><dt class="text-slate-500">Roles</dt><dd class="text-right">{{ auth()->user()->activeRoles()->pluck('name')->implode(', ') ?: 'None' }}</dd></div>
                 <div class="flex justify-between py-2"><dt class="text-slate-500">Company</dt><dd>{{ auth()->user()->company?->name }}</dd></div>
             </dl>
         </section>

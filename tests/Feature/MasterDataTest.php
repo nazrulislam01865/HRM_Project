@@ -6,6 +6,7 @@ use App\Livewire\Grades;
 use App\Livewire\MasterData;
 use App\Livewire\RoleAssignment;
 use App\Livewire\RoleManager;
+use App\Livewire\RolePermissions;
 use App\Models\AuditLog;
 use App\Models\Company;
 use App\Models\Department;
@@ -80,24 +81,23 @@ test('master data is isolated per company', function () {
     expect(Department::count())->toBe(0);
 });
 
-test('custom roles can be created but system roles and used roles cannot be deleted', function () {
+test('custom roles can be created and switched off, by a Super Administrator only', function () {
     $company = Company::create(['name' => 'A', 'code' => 'A']);
     $super = Role::ensureDefaults($company->id);
     $user = User::factory()->create(['company_id' => $company->id, 'role_id' => $super->id]);
     $this->actingAs($user);
 
-    Livewire::test(RoleManager::class)->call('openCreate')->set('name', 'Recruiter')->call('create')
+    Livewire::test(RoleManager::class)->call('openCreate')->set('name', 'Recruiter')->call('createRole')
         ->assertHasNoErrors()->assertRedirect();
     $custom = Role::where('name', 'Recruiter')->first();
-    expect($custom->code)->toBe('RECRUITER')->and($custom->permissions)->toBe([]);
+    expect($custom->permissions)->toBe([]);
 
-    // A role nobody uses (and without "prevent deletion") can be deleted; used or system roles cannot.
-    User::factory()->create(['company_id' => $company->id, 'role_id' => $custom->id]);
-    Livewire::test(RoleManager::class)->call('delete', $custom->id);
-    expect(Role::where('name', 'Recruiter')->exists())->toBeTrue();
-    $spare = Role::create(['company_id' => $company->id, 'name' => 'Spare', 'permissions' => []]);
-    Livewire::test(RoleManager::class)->call('delete', $spare->id);
-    expect(Role::where('name', 'Spare')->exists())->toBeFalse();
+    $custom->update(['permissions' => ['directory.view']]);
+    $holder = User::factory()->create(['company_id' => $company->id, 'role_id' => $custom->id]);
+    expect($holder->fresh()->hasPermission('directory.view'))->toBeTrue();
+    Livewire::test(RolePermissions::class, ['role' => $custom->fresh()])->set('isActive', false)->call('save')->assertHasNoErrors();
+    User::$accessVersion++;
+    expect($holder->fresh()->hasPermission('directory.view'))->toBeFalse();
 
     // Someone who is not a Super Admin cannot create roles.
     $this->actingAs(makeUser($company, ['roles.view']));

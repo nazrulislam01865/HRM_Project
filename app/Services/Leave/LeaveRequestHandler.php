@@ -7,9 +7,9 @@ use App\Models\User;
 
 class LeaveRequestHandler
 {
-    public function decide(int $id, bool $approve, string $note, User $by, bool $final = false): void
+    public function decide(int $id, bool $approve, string $note, ?User $by, bool $override = false): void
     {
-        app(LeaveRequests::class)->decide($id, $approve, $note, $by, $final);
+        app(LeaveRequests::class)->decide($id, $approve, $note, $by, $override);
     }
 
     /** @return array<int, array<string, string>> */

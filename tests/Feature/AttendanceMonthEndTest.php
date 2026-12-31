@@ -1,6 +1,7 @@
 <?php
 
 use App\Livewire\Attendance;
+use App\Models\ApprovalAssignment;
 use App\Models\AttendanceAssignmentRule;
 use App\Models\AttendanceClosing;
 use App\Models\AttendanceDay;
@@ -114,6 +115,7 @@ test('an absence proposal shrinks when a day is corrected, and a stale one canno
     test()->actingAs($c['staffUser']);
     $correction = app(Corrections::class)->submit($c['staff'], ['date' => '2026-02-03', 'type' => 'official_duty', 'in' => '09:00', 'out' => '18:00', 'reason' => 'Client']);
     app(Corrections::class)->decide($correction->id, true, '', $c['managerUser']);
+    app(Corrections::class)->decide($correction->id, true, '', $c['hr']);
     expect(fn () => post($c, $seen))->toThrow(ValidationException::class)->and($seen->fresh()->status)->toBe('pending')->and($seen->fresh()->days)->toBe(2.0);
     post($c, $seen->fresh());
     expect($seen->fresh()->status)->toBe('approved');
@@ -192,7 +194,9 @@ test('payroll gets the approved days of a closed month, with unpaid leave split 
 
     expect(app(Closing::class)->payroll($c['company']->id, $c['month'])->map(fn ($r) => [$r['days'], $r['type'], $r['reference']])->all())
         ->toEqual([[2.0, 'Absence', $v->reference()], [2.0, 'Unpaid leave', 'LR-'.LeaveRequest::withoutGlobalScopes()->value('id')]]);
-    Livewire::test(Attendance\Payroll::class)->set('month', '2026-02')->assertSee('Ready')->call('export')->assertFileDownloaded('payroll-2026-02-20260303.csv');
+    Livewire::test(Attendance\Payroll::class)->set('month', '2026-02')->call('export')->assertStatus(409);      // not approved yet
+    withoutApproval($c['company'], 'payroll');
+    Livewire::test(Attendance\Payroll::class)->set('month', '2026-02')->call('export')->assertFileDownloaded('payroll-2026-02-20260303.csv');
     expect(app(Closing::class)->isExported($c['company']->id, $c['month']))->toBeTrue()->and(AttendanceClosing::pluck('action')->all())->toBe(['lock', 'export']);
     app(Closing::class)->reopen($c['company']->id, $c['month'], 'Again', $c['hr']);
     expect(app(Closing::class)->isExported($c['company']->id, $c['month']))->toBeFalse();
@@ -251,19 +255,24 @@ test('month-end pages follow the role', function () {
     test()->get('/attendance/violations?month=2026-02')->assertSee('Staff S');
     Livewire::test(Attendance\Violations::class)->set('month', '2026-02')->call('review', proposal($c, 'absent')->id)->call('decide', proposal($c, 'absent')->id, true)->assertHasErrors('note')
         ->set('note', 'Fine')->call('decide', proposal($c, 'absent')->id, true)->assertHasNoErrors();
+    expect(proposal($c, 'absent')->status)->toBe('pending')->and(ApprovalAssignment::where('process', 'deduction')->count())->toBe(1);   // posted after its approval
+    post($c, proposal($c, 'absent'));
 
     test()->actingAs($c['managerUser']);
     foreach ($hrOnly as $page) {
         test()->get('/attendance'.$page)->assertForbidden();
     }
-    test()->get('/attendance/reports?month=2026-02')->assertOk()->assertSee('Staff S')->assertDontSee('Violations and deductions');
+    test()->get('/attendance/reports')->assertForbidden();
+    allow($c['managerUser']->role, ['leave_attendance_reports.view' => 'direct']);
+    test()->actingAs($c['managerUser']->fresh());
+    test()->get('/attendance/reports?month=2026-02')->assertOk()->assertSee('Staff S');
     Livewire::test(Attendance\Reports::class)->call('export')->assertForbidden();
 
     test()->actingAs($c['staffUser']);
     foreach ([...$hrOnly, '/reports'] as $page) {
         test()->get('/attendance'.$page)->assertForbidden();
     }
-    test()->get('/attendance/history?month=2026-02')->assertSee('Penalties this month')->assertSee('Fine');
+    test()->get('/attendance/history?month=2026-02')->assertSee('Penalties this month');
 });
 
 test('setup refuses a late rule without its details, a wrong network and switching off a location in use', function () {

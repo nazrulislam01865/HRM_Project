@@ -60,7 +60,7 @@ document.addEventListener('alpine:init', () => {
 
 // Every action that writes data or prepares a file gets a loader with a percentage. Screen-only actions
 // (open, close, switch tab, filter) are left alone.
-const WORK = /^(save|submit|publish|approve|reject|decide|assign|send|invite|add(Employee|Department|Grade|Position)|delete|archive|restore|revoke|extend|withdraw|change|create|upload|accept|decline|override|overturn|uphold|appeal|answer|askInfo|remind|bulkRemind|mark|keep|skip|move|export|download|sample|generate|runCheck|import|login|punch|lock|reopen|reverse|evaluate|link|readFile)/;
+const WORK = /^(reassign|escalate|resubmit|save|submit|publish|approve|reject|decide|assign|send|invite|add(Employee|Department|Grade|Position)|delete|archive|restore|revoke|extend|withdraw|change|create|upload|accept|decline|override|overturn|uphold|appeal|answer|askInfo|remind|bulkRemind|mark|keep|skip|move|export|download|sample|generate|runCheck|import|login|punch|lock|reopen|reverse|evaluate|link|readFile)/;
 // These only write when given an id; without one they just close a form.
 const WORK_WITH_PARAMS = /^(cancel|confirm)$/;
 
@@ -97,7 +97,9 @@ document.addEventListener('livewire:init', () => {
 
         onSuccess(() => setTimeout(() => {
             const problems = errorCount(action.component);
-            loader.done(problems
+            // Refused for a reason that belongs to no field: "process" (a switched-off process, a balance that ran out).
+            const refusal = [action.component?.snapshot?.memo?.errors?.process].flat()[0];
+            loader.done(refusal ? { type: 'warning', title: 'Not done', message: refusal, timeout: 8000 } : problems
                 ? { type: 'warning', title: draft ? 'Draft not saved' : 'Not saved', message: 'Fix the highlighted ' + (problems === 1 ? 'field' : 'fields') + ' and try again.', timeout: 6000 }
                 : { type: 'success', title: draft ? 'Draft saved' : 'Done (100%)', message: draft ? 'You can come back and finish it later.' : '' });
         }, 0));

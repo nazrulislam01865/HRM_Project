@@ -79,11 +79,10 @@ class Reports extends Component
         };
     }
 
-    #[RequiresPermission('attendance_records.export', 'leave_balances.export', 'leave_requests.export', 'attendance_violations.export')]
+    #[RequiresPermission('attendance_reports.export')]
     public function export(): StreamedResponse
     {
         [$headings, $rows] = $this->build();
-        abort_unless(auth()->user()->can(self::BRANCH[$this->type].'.export'), 403);
         AuditLog::record('Report exported', 'Report', self::TYPES[$this->type].' '.$this->month, ['rows' => count($rows)]);
 
         return Csv::download($this->type.'-'.$this->month, $headings, $rows);
@@ -93,7 +92,7 @@ class Reports extends Component
     {
         [$headings, $rows] = $this->build();
 
-        return view('livewire.attendance.reports', ['headings' => $headings, 'rows' => $rows, 'types' => $this->types(), 'mayExport' => auth()->user()->can(self::BRANCH[$this->type].'.export'),
+        return view('livewire.attendance.reports', ['headings' => $headings, 'rows' => $rows, 'types' => $this->types(), 'mayExport' => auth()->user()->can('attendance_reports.export'),
             'departments' => Department::whereIn('id', Access::limit(Employee::withArchived(), auth()->user(), self::BRANCH[$this->type])->select('department_id'))->orderBy('name')->pluck('name', 'id')]);
     }
 }
